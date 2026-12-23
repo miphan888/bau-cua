@@ -1154,8 +1154,24 @@ body.grid .cell { outline: 2px dashed rgba(255, 40, 40, 0.85); }
 }
 .seat:active { transform: scale(0.97); }
 .seat.on {
-  border-color: #e2b45c;
-  box-shadow: 0 0 0 3px rgba(226, 180, 92, 0.5), 0 12px 26px rgba(0, 0, 0, 0.3);
+  background: #fffdf6;
+  border-color: #c08a2a;
+  box-shadow: 0 0 0 3px rgba(226, 180, 92, 0.6), 0 12px 26px rgba(0, 0, 0, 0.32);
+}
+.seat.on::before {
+  content: "";
+  position: absolute;
+  left: -1px;
+  top: 12px;
+  bottom: 12px;
+  width: 4px;
+  border-radius: 4px;
+  background: linear-gradient(#e9c26e, #a97832);
+  animation: seatPulse 2.4s ease-in-out infinite;
+}
+@keyframes seatPulse {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
 }
 .seat.banker { background: #fff8e6; }
 .seat.receive { animation: seatWin 0.75s ease; }

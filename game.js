@@ -634,6 +634,7 @@
 
   function roomHandle(data, src) {
     if (!data || data.t !== "voice" || !data.id || !data.buf) return;
+    if (data.buf.byteLength && data.buf.byteLength > 3 * 1024 * 1024) return;
     if (ROOM.seen[data.id]) return;
     ROOM.seen[data.id] = 1;
     if (ROOM.host && src) {
@@ -1274,7 +1275,7 @@
       '<div class="menu-list">' +
       '<button type="button" data-act="join">Người mới tham gia</button>' +
       '<button type="button" data-act="voice-note">Tin nhắn thoại' + (VN.notes.length ? " · " + VN.notes.length : "") + "</button>" +
-      '<button type="button" data-act="room">Phòng thoại: ' + (ROOM.on ? "Bật · " + ROOM.code : "Tắt") + "</button>" +
+      '<button type="button" data-act="room">Phòng thoại: ' + (ROOM.on ? "Đang bật · " + ROOM.code : "Tắt") + "</button>" +
       '<button type="button" data-act="bank">Đổi người làm cái</button>' +
       '<button type="button" data-act="borrow">Mượn xu</button>' +
       (owed ? '<button type="button" data-act="repay">Trả nợ cho ' + esc(p.name) + "</button>" : "") +

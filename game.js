@@ -781,7 +781,7 @@
       '<button type="button" data-act="voice">Giọng đọc: ' + esc(voiceLabel()) + "</button>" +
       '<button type="button" data-act="style">Kiểu đọc: ' + (state.voiceStyle === "natural" ? "Tự nhiên" : "Miền Tây nhẹ nhàng") + "</button>" +
       '<button type="button" data-act="full">Toàn màn hình</button>' +
-      '<button type="button" data-act="fit">Kiểu bàn: ' + (state.fit === "contain" ? "Trọn bàn" : "Tràn viền") + "</button>" +
+      '<button type="button" data-act="fit">Kiểu bàn: ' + (state.fit === "cover" ? "Tràn viền" : "Trọn bàn") + "</button>" +
       '<button type="button" data-act="rename">Đổi tên ' + esc(p.name) + "</button>" +
       '<button type="button" data-act="gift">Cho ' + esc(p.name) + " thêm 50 xu</button>" +
       '<button type="button" data-act="giftall">Cho tất cả thêm 50 xu</button>' +
@@ -1657,12 +1657,12 @@
         openMenu();
       } else if (act === "full") { closeModal(); goFull(); }
       else if (act === "fit") {
-        state.fit = state.fit === "contain" ? "cover" : "contain";
+        state.fit = state.fit === "cover" ? "contain" : "cover";
         save();
         closeModal();
         fitBoard();
         placePiles();
-        toast(state.fit === "contain" ? "Trọn bàn: thấy đủ viền, hai bên nền mờ" : "Tràn viền: bàn phủ kín màn hình");
+        toast(state.fit === "contain" ? "Trọn bàn: đủ nội dung, hai bên là viền bàn" : "Tràn viền: bàn phủ kín màn hình");
         openMenu();
       }
       else if (act === "voice") { closeModal(); openVoicePicker(); }
@@ -1790,7 +1790,7 @@
     var vw = window.innerWidth;
     var vh = window.innerHeight;
     var ia = 1248 / 832;
-    var contain = state.fit === "contain";
+    var contain = state.fit !== "cover";
     var w, h, x, y;
     if (contain) {
       h = vh;

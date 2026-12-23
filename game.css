@@ -909,18 +909,17 @@ body.grid .cell { outline: 2px dashed rgba(255, 40, 40, 0.85); }
 #table::before {
   content: "";
   position: fixed;
-  inset: -60px;
+  inset: 0;
   z-index: 0;
   pointer-events: none;
   background:
-    linear-gradient(rgba(12, 2, 3, 0.55), rgba(12, 2, 3, 0.55)),
-    url("assets/board.jpg") center / cover no-repeat;
-  filter: blur(18px) brightness(0.72) saturate(1.05);
-  transform: scale(1.04);
+    radial-gradient(ellipse at 50% 42%, rgba(255, 210, 150, 0.18), transparent 58%),
+    repeating-linear-gradient(90deg, rgba(255, 220, 160, 0.05) 0 1px, transparent 1px 34px),
+    linear-gradient(90deg, #5e1a12 0%, #9c3020 14%, #b7472d 34%, #b03a26 50%, #b7472d 66%, #9c3020 86%, #5e1a12 100%);
 }
-#table.widescreen .board { box-shadow: 0 26px 70px rgba(0, 0, 0, 0.55); }
+#table.widescreen .board { box-shadow: 0 0 0 1px rgba(255, 215, 150, 0.28); }
 #table.widescreen {
-  background: radial-gradient(ellipse at 50% 50%, #3a0c10 0%, #1a0507 55%, #0d0203 100%);
+  background: #5e1a12;
 }
 .felt {
   position: fixed;

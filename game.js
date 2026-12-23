@@ -387,8 +387,9 @@
   };
 
   var ROOM = {
-    code: "", on: false, es: null, clientId: "", seen: {}, since: 0,
-    retry: null, audio: null, unlocked: false, status: "off"
+    code: "", on: false, host: false, peer: null, conn: null, conns: [],
+    clientId: "", seen: {}, retry: null, audio: null, unlocked: false,
+    status: "off", joinFails: 0
   };
   var vnToastTimer = 0;
 
@@ -401,7 +402,7 @@
     for (var i = 0; i < 6; i++) s += chars.charAt(Math.floor(Math.random() * chars.length));
     return s;
   }
-  function roomTopic() { return "baucua-v1-" + String(ROOM.code || "").toLowerCase(); }
+  function roomHostId() { return "baucuaV1" + ROOM.code + "HOST"; }
   function roomSavedCode() {
     if (ROOM.code) return ROOM.code;
     if (state && state.voiceRoom) return roomCodeClean(state.voiceRoom.code);
@@ -416,7 +417,7 @@
     var btn = $("vnRoomBtn");
     if (!txt || !btn) return;
     if (ROOM.on) {
-      txt.textContent = "Phòng " + ROOM.code + (ROOM.status === "on" ? " · đang nghe" : " · đang kết nối");
+      txt.textContent = "Phòng " + ROOM.code + (ROOM.status === "on" ? (ROOM.host ? " · chủ phòng" : " · đang nghe") : " · đang kết nối");
       btn.textContent = "Tắt";
     } else {
       txt.textContent = "Chưa bật phòng thoại";
@@ -460,15 +461,22 @@
     } catch (e) {}
   }
 
+  function roomDropPeer() {
+    if (ROOM.conn) { try { ROOM.conn.close(); } catch (e) {} }
+    ROOM.conn = null;
+    ROOM.conns.forEach(function (c) { try { c.close(); } catch (e) {} });
+    ROOM.conns = [];
+    if (ROOM.peer) { try { ROOM.peer.destroy(); } catch (e) {} }
+    ROOM.peer = null;
+  }
+
   function roomOff(silent) {
     ROOM.on = false;
+    ROOM.host = false;
     ROOM.status = "off";
     clearTimeout(ROOM.retry);
     ROOM.retry = null;
-    if (ROOM.es) {
-      try { ROOM.es.close(); } catch (e) {}
-      ROOM.es = null;
-    }
+    roomDropPeer();
     if (ROOM.audio) { try { ROOM.audio.pause(); } catch (e) {} }
     vnRenderRoom();
     if (!silent) toast("Đã tắt phòng thoại");
@@ -477,108 +485,201 @@
   function roomOn(code) {
     code = roomCodeClean(code);
     if (code.length < 4) { toast("Mã phòng cần ít nhất 4 ký tự"); return false; }
+    if (!window.Peer) { toast("Chưa tải được kết nối phòng"); return false; }
     roomOff(true);
     ROOM.code = code;
     ROOM.on = true;
     ROOM.status = "wait";
     ROOM.clientId = uid();
     ROOM.seen = {};
-    ROOM.since = Math.floor(Date.now() / 1000);
+    ROOM.joinFails = 0;
     if (!state.voiceRoom) state.voiceRoom = { code: "" };
     state.voiceRoom.code = code;
     save();
     roomUnlockAudio();
-    roomConnect();
     vnRenderRoom();
+    roomHost();
     return true;
   }
 
-  function roomRetry() {
+  function roomRetryHost() {
     if (!ROOM.on) return;
     clearTimeout(ROOM.retry);
-    ROOM.retry = setTimeout(function () { roomConnect(); }, 3000);
-  }
-
-  function roomConnect() {
-    if (!ROOM.on) return;
-    if (ROOM.es) {
-      try { ROOM.es.close(); } catch (e) {}
-      ROOM.es = null;
-    }
-    clearTimeout(ROOM.retry);
-    ROOM.retry = null;
     ROOM.status = "wait";
     vnRenderRoom();
-    var now = Math.floor(Date.now() / 1000);
-    var since = Math.max(ROOM.since || 0, now - 120);
-    var url = "https://ntfy.sh/" + roomTopic() + "/sse?since=" + since;
-    var es;
-    try { es = new EventSource(url); } catch (e) { roomRetry(); return; }
-    ROOM.es = es;
-    es.onopen = function () {
-      if (ROOM.es !== es) return;
-      ROOM.status = "on";
-      vnRenderRoom();
-    };
-    es.onerror = function () {
-      if (ROOM.es !== es) return;
-      ROOM.status = "wait";
-      vnRenderRoom();
-      try { es.close(); } catch (e) {}
-      if (ROOM.es === es) ROOM.es = null;
-      roomRetry();
-    };
-    es.onmessage = function (ev) {
-      if (ROOM.es !== es) return;
-      roomReceive(ev.data);
-    };
+    ROOM.retry = setTimeout(function () { if (ROOM.on) roomHost(); }, 3000);
   }
 
-  function roomReceive(raw) {
-    var msg;
-    try { msg = JSON.parse(raw); } catch (e) { return; }
-    if (!msg || msg.event !== "message" || !msg.id) return;
-    if (ROOM.seen[msg.id]) return;
-    ROOM.seen[msg.id] = 1;
-    if (msg.time) ROOM.since = Math.max(ROOM.since, msg.time - 1);
-    if (!msg.attachment || !msg.attachment.url) return;
-    if (msg.attachment.size && msg.attachment.size > 3 * 1024 * 1024) return;
-    var meta = null;
-    try { meta = JSON.parse(msg.message || ""); } catch (e) {}
-    if (!meta || meta.v !== 1) return;
-    if (meta.client && meta.client === ROOM.clientId) return;
-    var id = "r" + msg.id;
-    if (VN.notes.some(function (n) { return n.id === id; })) return;
-    var name;
-    try { name = decodeURIComponent(meta.name || ""); } catch (e) { name = ""; }
-    name = String(name || "Khách").slice(0, 24);
-    var dur = Math.max(0.5, Math.min(60, Number(meta.dur) || 0));
-    var wave = [];
-    if (Array.isArray(meta.wave)) {
-      wave = meta.wave.slice(0, 60).map(Number).filter(function (v) { return !isNaN(v); });
-    }
-    var seat = SEATS.indexOf(meta.seat) >= 0 ? meta.seat : SEATS[0];
-    fetch(msg.attachment.url).then(function (r) { return r.blob(); }).then(function (blob) {
-      var note = {
-        id: id,
-        playerId: "",
-        fromName: name,
-        fromSeat: seat,
-        fromColor: Number(meta.color) || 0,
-        url: URL.createObjectURL(blob),
-        dur: dur,
-        wave: wave,
-        at: (msg.time || 0) * 1000,
-        remote: true
-      };
-      VN.notes.push(note);
-      if (VN.notes.length > 40) {
-        var old = VN.notes.shift();
-        try { URL.revokeObjectURL(old.url); } catch (e) {}
+  function roomRetryJoin() {
+    if (!ROOM.on) return;
+    clearTimeout(ROOM.retry);
+    ROOM.status = "wait";
+    vnRenderRoom();
+    ROOM.retry = setTimeout(function () { if (ROOM.on) roomJoin(); }, 3000);
+  }
+
+  function roomHost() {
+    if (!ROOM.on) return;
+    roomDropPeer();
+    ROOM.host = false;
+    ROOM.status = "wait";
+    vnRenderRoom();
+    var p;
+    try { p = new Peer(roomHostId(), { debug: 1 }); } catch (e) { roomRetryHost(); return; }
+    ROOM.peer = p;
+    p.on("open", function () {
+      if (ROOM.peer !== p || !ROOM.on) return;
+      ROOM.host = true;
+      ROOM.status = "on";
+      vnRenderRoom();
+    });
+    p.on("connection", function (conn) {
+      if (ROOM.peer !== p || !ROOM.on) { try { conn.close(); } catch (e) {} return; }
+      roomAccept(conn);
+    });
+    p.on("error", function (err) {
+      if (ROOM.peer !== p || !ROOM.on) return;
+      if (err && err.type === "unavailable-id") {
+        try { p.destroy(); } catch (e) {}
+        if (ROOM.peer === p) ROOM.peer = null;
+        roomJoin();
+        return;
       }
-      vnRender();
-      roomAutoPlay(note);
-    }).catch(function () {});
+      roomRetryHost();
+    });
+    p.on("disconnected", function () {
+      if (ROOM.peer !== p || !ROOM.on) return;
+      ROOM.status = "wait";
+      vnRenderRoom();
+      try { p.reconnect(); } catch (e) {}
+    });
+  }
+
+  function roomJoin() {
+    if (!ROOM.on) return;
+    roomDropPeer();
+    ROOM.host = false;
+    ROOM.status = "wait";
+    vnRenderRoom();
+    var p;
+    try { p = new Peer(undefined, { debug: 1 }); } catch (e) { roomRetryJoin(); return; }
+    ROOM.peer = p;
+    p.on("open", function () {
+      if (ROOM.peer !== p || !ROOM.on) return;
+      roomConnectHost();
+    });
+    p.on("error", function (err) {
+      if (ROOM.peer !== p || !ROOM.on) return;
+      if (err && err.type === "peer-unavailable") {
+        ROOM.joinFails = (ROOM.joinFails || 0) + 1;
+        if (ROOM.joinFails >= 3) {
+          ROOM.joinFails = 0;
+          roomHost();
+        } else roomRetryJoin();
+        return;
+      }
+      roomRetryJoin();
+    });
+    p.on("disconnected", function () {
+      if (ROOM.peer !== p || !ROOM.on) return;
+      ROOM.status = "wait";
+      vnRenderRoom();
+      try { p.reconnect(); } catch (e) {}
+    });
+  }
+
+  function roomConnectHost() {
+    var p = ROOM.peer;
+    if (!p || !ROOM.on) return;
+    var conn;
+    try { conn = p.connect(roomHostId(), { reliable: true, serialization: "binary" }); } catch (e) { roomRetryJoin(); return; }
+    ROOM.conn = conn;
+    ROOM.conns = [conn];
+    conn.on("open", function () {
+      if (ROOM.conn !== conn || !ROOM.on) return;
+      ROOM.joinFails = 0;
+      ROOM.status = "on";
+      vnRenderRoom();
+    });
+    conn.on("data", function (data) {
+      if (ROOM.conn !== conn) return;
+      roomHandle(data, null);
+    });
+    conn.on("close", function () {
+      if (ROOM.conn !== conn) return;
+      ROOM.conn = null;
+      ROOM.conns = [];
+      ROOM.status = "wait";
+      vnRenderRoom();
+      roomRetryJoin();
+    });
+    conn.on("error", function () {});
+  }
+
+  function roomAccept(conn) {
+    conn.on("open", function () {
+      if (!ROOM.on) { try { conn.close(); } catch (e) {} return; }
+      if (ROOM.conns.indexOf(conn) < 0) ROOM.conns.push(conn);
+      ROOM.host = true;
+      ROOM.status = "on";
+      vnRenderRoom();
+    });
+    conn.on("data", function (data) { roomHandle(data, conn); });
+    conn.on("close", function () {
+      ROOM.conns = ROOM.conns.filter(function (c) { return c !== conn; });
+      vnRenderRoom();
+    });
+    conn.on("error", function () {});
+  }
+
+  function roomHandle(data, src) {
+    if (!data || data.t !== "voice" || !data.id || !data.buf) return;
+    if (ROOM.seen[data.id]) return;
+    ROOM.seen[data.id] = 1;
+    if (ROOM.host && src) {
+      ROOM.conns.forEach(function (c) {
+        if (c === src || !c.open) return;
+        try {
+          c.send({
+            t: data.t, id: data.id, from: data.from, dur: data.dur,
+            seat: data.seat, color: data.color, wave: data.wave,
+            mime: data.mime, buf: data.buf.slice(0)
+          });
+        } catch (e) {}
+      });
+    }
+    roomAddNote(data);
+  }
+
+  function roomAddNote(msg) {
+    var name = String(msg.from || "Khách").slice(0, 24);
+    var dur = Math.max(0.5, Math.min(60, Number(msg.dur) || 0));
+    var wave = [];
+    if (Array.isArray(msg.wave)) {
+      wave = msg.wave.slice(0, 60).map(Number).filter(function (v) { return !isNaN(v); });
+    }
+    var seat = SEATS.indexOf(msg.seat) >= 0 ? msg.seat : SEATS[0];
+    var blob;
+    try { blob = new Blob([msg.buf], { type: String(msg.mime || "audio/webm") }); } catch (e) { return; }
+    var note = {
+      id: "r" + msg.id,
+      playerId: "",
+      fromName: name,
+      fromSeat: seat,
+      fromColor: Number(msg.color) || 0,
+      url: URL.createObjectURL(blob),
+      dur: dur,
+      wave: wave,
+      at: Date.now(),
+      remote: true
+    };
+    VN.notes.push(note);
+    if (VN.notes.length > 40) {
+      var old = VN.notes.shift();
+      try { URL.revokeObjectURL(old.url); } catch (e) {}
+    }
+    vnRender();
+    roomAutoPlay(note);
   }
 
   function roomAutoPlay(note) {
@@ -615,32 +716,46 @@
 
   function roomPublish(blob, dur, sender, wave) {
     if (!ROOM.on || !ROOM.code) return;
+    if (!ROOM.host && !(ROOM.conn && ROOM.conn.open)) { toast("Phòng chưa kết nối"); return; }
     var si = state.players.indexOf(sender);
-    var meta = {
-      v: 1,
-      client: ROOM.clientId,
-      name: encodeURIComponent(sender.name || "Khách"),
+    var msg = {
+      t: "voice",
+      id: uid(),
+      from: sender.name || "Khách",
       dur: Math.round(dur * 10) / 10,
       seat: seatOf(sender, si),
       color: sender.color || 0,
-      wave: (wave || []).slice(-24).map(function (v) { return Math.round(v * 100) / 100; })
+      wave: (wave || []).slice(-24).map(function (v) { return Math.round(v * 100) / 100; }),
+      mime: String(blob.type || "audio/webm"),
+      buf: null
     };
-    var type = String(blob.type || "");
-    var ext = type.indexOf("mp4") >= 0 ? "m4a" : type.indexOf("ogg") >= 0 ? "ogg" : "webm";
-    fetch("https://ntfy.sh/" + roomTopic(), {
-      method: "PUT",
-      headers: {
-        "Filename": "voice-" + Date.now() + "." + ext,
-        "Title": "Bau Cua",
-        "Tags": "bau-cua",
-        "Message": JSON.stringify(meta)
-      },
-      body: blob
-    }).then(function (r) {
-      if (!r.ok) throw new Error("publish " + r.status);
-    }).catch(function () {
-      toast("Không gửi được lên phòng thoại");
-    });
+    var send = function (buf) {
+      if (!buf) { toast("Không gửi được lên phòng thoại"); return; }
+      msg.buf = buf;
+      if (ROOM.host) {
+        ROOM.conns.forEach(function (c) {
+          if (!c.open) return;
+          try {
+            c.send({
+              t: msg.t, id: msg.id, from: msg.from, dur: msg.dur,
+              seat: msg.seat, color: msg.color, wave: msg.wave,
+              mime: msg.mime, buf: buf.slice(0)
+            });
+          } catch (e) {}
+        });
+      } else if (ROOM.conn && ROOM.conn.open) {
+        try { ROOM.conn.send(msg); } catch (e) {}
+      }
+    };
+    if (blob.arrayBuffer) blob.arrayBuffer().then(send).catch(function () { send(null); });
+    else {
+      try {
+        var fr = new FileReader();
+        fr.onload = function () { send(fr.result); };
+        fr.onerror = function () { send(null); };
+        fr.readAsArrayBuffer(blob);
+      } catch (e) { send(null); }
+    }
   }
 
   function roomCopy(txt) {
@@ -670,15 +785,15 @@
     var html =
       '<button class="close" type="button" data-close aria-label="Đóng">×</button>' +
       "<h3>Phòng thoại</h3>" +
-      '<p class="pick-note">Cả nhà mở cùng một mã phòng để nghe nhau. Âm thanh gửi qua ntfy.sh công khai và lưu tạm vài giờ — ai biết mã đều nghe được, nên chỉ dùng trong trò chơi.</p>' +
+      '<p class="pick-note">Cả nhà mở cùng một mã phòng để nghe nhau. Máy đầu tiên bật sẽ giữ phòng; các máy khác vào cùng mã. Âm thanh truyền trực tiếp giữa các máy (WebRTC), không lưu trên máy chủ. Nên dùng cùng Wi-Fi.</p>' +
       '<div class="room-code"><input id="roomCode" value="' + esc(code) + '" maxlength="6" autocapitalize="characters" autocomplete="off" spellcheck="false" aria-label="Mã phòng"' + (on ? " readonly" : "") + ">" +
       (on ? "" : '<button type="button" data-room="new">Mã mới</button>') + "</div>" +
-      (on ? '<p class="pick-note">Đang nghe phòng <b>' + esc(ROOM.code) + "</b>. Chép mã gửi cho người khác.</p>" : "") +
+      (on ? '<p class="pick-note">Đang nghe phòng <b>' + esc(ROOM.code) + "</b> · " + (ROOM.host ? "máy này giữ phòng" : "đang vào phòng của máy khác") + ". Chép mã gửi cho người khác.</p>" : "") +
       '<div class="room-actions">' +
       '<button type="button" class="btn-gold" data-room="' + (on ? "off" : "on") + '">' + (on ? "Tắt phòng" : "Bật phòng thoại") + "</button>" +
       (on ? '<button type="button" data-room="copy">Chép mã</button>' : "") +
       "</div>" +
-      '<p class="pick-note">Phòng thoại chỉ chia sẻ âm thanh, chưa đồng bộ ván chơi giữa các máy. Trên iPhone, giữ trang mở để nghe tin mới.</p>';
+      '<p class="pick-note">Chỉ chia sẻ âm thanh, chưa đồng bộ ván chơi. Nếu máy giữ phòng thoát, bật lại phòng trên một máy. Trên iPhone, giữ trang mở để nghe tin mới.</p>';
     openModal(html);
     var input = $("roomCode");
     if (!input) return;
@@ -2279,7 +2394,12 @@
     window.addEventListener("resize", function () { fitBoard(); placePiles(); syncRotate(); });
     window.addEventListener("orientationchange", function () { setTimeout(syncRotate, 200); });
     document.addEventListener("visibilitychange", function () {
-      if (!document.hidden && ROOM.on) roomConnect();
+      if (document.hidden || !ROOM.on) return;
+      if (ROOM.host) {
+        if (ROOM.peer && ROOM.peer.disconnected) { try { ROOM.peer.reconnect(); } catch (e) {} }
+      } else if (!ROOM.conn || !ROOM.conn.open) {
+        roomJoin();
+      }
     });
     $("rotFull").onclick = function () { goFull(); };
     $("rotSkip").onclick = function () { rotSkipped = true; syncRotate(); };
@@ -2296,6 +2416,7 @@
       room: function () {
         return {
           on: ROOM.on, code: ROOM.code, status: ROOM.status, notes: VN.notes.length,
+          host: ROOM.host, peers: ROOM.conns.length, conn: !!(ROOM.conn && ROOM.conn.open),
           playingId: VN.playingId,
           audio: ROOM.audio ? { paused: ROOM.audio.paused, t: ROOM.audio.currentTime, src: String(ROOM.audio.src).slice(0, 24) } : null
         };

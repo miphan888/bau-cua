@@ -495,10 +495,20 @@
     if (dur >= 60) vnStop(false);
   }
 
-  function vnMeter() {
+  function vnPrimeAudio() {
     try {
       var AC = window.AudioContext || window.webkitAudioContext;
-      VN.actx = new AC();
+      if (!VN.actx) VN.actx = new AC();
+      if (VN.actx.state === "suspended") VN.actx.resume();
+    } catch (e) {}
+  }
+
+  function vnMeter() {
+    try {
+      if (!VN.actx) {
+        var AC = window.AudioContext || window.webkitAudioContext;
+        VN.actx = new AC();
+      }
       if (VN.actx.state === "suspended") VN.actx.resume();
       var src = VN.actx.createMediaStreamSource(VN.stream);
       VN.analyser = VN.actx.createAnalyser();
@@ -642,20 +652,23 @@
       e.preventDefault();
       VN.holding = true;
       VN.pointerY = e.clientY;
+      vnPrimeAudio();
       try { mic.setPointerCapture(e.pointerId); } catch (err) {}
       vnStart();
     });
-    mic.addEventListener("pointermove", function (e) {
+    window.addEventListener("pointermove", function (e) {
       if (!VN.rec) return;
       VN.cancel = (e.clientY - VN.pointerY) < -60;
       $("vnLive").classList.toggle("cancel", VN.cancel);
       $("vnCancelTxt").textContent = VN.cancel ? "Thả để hủy" : "Kéo lên để hủy";
     });
-    mic.addEventListener("pointerup", function () {
+    window.addEventListener("pointerup", function () {
+      if (!VN.holding) return;
       VN.holding = false;
       if (VN.rec) vnStop(VN.cancel);
     });
-    mic.addEventListener("pointercancel", function () {
+    window.addEventListener("pointercancel", function () {
+      if (!VN.holding) return;
       VN.holding = false;
       if (VN.rec) vnStop(true);
     });
@@ -723,6 +736,7 @@
       "<li>Mỗi lần chạm linh vật là thêm 1 đồng 1 đô, mỗi người một đống riêng. Chạm đống đồng của mình để bớt 1 đồng. Xong thì chạm vào cái tô để mở.</li>" +
       "<li>Trùng 1 mặt: thắng đúng số xu đã đặt. Trùng 2: thắng gấp đôi. Trùng 3: thắng gấp ba. Không trùng: mất số xu đó.</li>" +
       "<li>Người mới vào giữa ván: vào ⋯ → Người mới tham gia, nhận đúng số xu ban đầu.</li>" +
+      "<li>Muốn nhắn nhau: vào ⋯ → Tin nhắn thoại, giữ micro để ghi, kéo lên để hủy.</li>" +
       "<li>Hết xu thì vào ⋯ → Mượn xu. Có xu thì vào ⋯ → Trả nợ.</li>" +
       "</ol>" +
       "<p>Máy chọn mặt ngẫu nhiên, không thiên vị ai.</p>"

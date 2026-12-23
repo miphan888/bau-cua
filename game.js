@@ -550,6 +550,18 @@
       toks.style.top = (top - r.top) + "px";
       toks.style.height = height + "px";
       toks.style.bottom = "auto";
+      var coin = 33;
+      var sample = cell.querySelector(".usd");
+      if (sample) coin = sample.getBoundingClientRect().width || 33;
+      var maxRows = Math.max(1, Math.floor(height / (coin * 0.9)));
+      cell.querySelectorAll(".pile").forEach(function (pile) {
+        var n = pile.querySelectorAll(".usd").length;
+        if (!n) return;
+        var rows = Math.min(Math.ceil(Math.sqrt(n)), maxRows);
+        var cols = Math.ceil(n / rows);
+        var maxW = cols * coin * 0.9 + coin * 0.4;
+        pile.style.maxWidth = Math.round(Math.min(maxW, r.width * 0.92)) + "px";
+      });
     });
   }
   function debtTo(id) {

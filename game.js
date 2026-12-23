@@ -329,21 +329,35 @@
   function say(phrase, force) {
     if (!window.speechSynthesis) return;
     if (!state.speak && !force) return;
-    var south = state.voiceStyle !== "natural";
+    var style = state.voiceStyle || "south";
     var u = new SpeechSynthesisUtterance(phrase);
     u.lang = "vi-VN";
-    u.rate = south ? 0.86 : 0.94;
-    u.pitch = south ? 1.08 : 1.02;
+    u.rate = style === "natural" ? 0.94 : style === "central" ? 0.9 : 0.86;
+    u.pitch = style === "natural" ? 1.02 : style === "central" ? 1.1 : 1.08;
     u.volume = 0.95;
     var vi = pickViVoice();
     if (!vi) return;
     if (/male|nam minh|\ban\b/i.test(vi.name || "")) {
-      u.pitch = south ? 1.14 : 1.06;
-      u.rate = south ? 0.84 : 0.92;
+      u.pitch += 0.06;
+      u.rate -= 0.02;
     }
     u.voice = vi;
     speechSynthesis.cancel();
     speechSynthesis.speak(u);
+  }
+
+  function voiceStyleLabel() {
+    var s = state.voiceStyle || "south";
+    if (s === "central") return "Miền Trung (Đà Nẵng)";
+    if (s === "natural") return "Tự nhiên";
+    return "Miền Tây nhẹ nhàng";
+  }
+
+  function voicePreview() {
+    var s = state.voiceStyle || "south";
+    if (s === "central") return "Dạ, kết quả là... Gà, Nai, Tôm nghe.";
+    if (s === "natural") return "Kết quả: Gà, Nai, Tôm";
+    return "Dạ, kết quả là... Gà, Nai, Tôm nghen.";
   }
 
   function speak(dice) {
@@ -352,10 +366,15 @@
     var counts = {};
     dice.forEach(function (id) { counts[id] = (counts[id] || 0) + 1; });
     var triple = Object.keys(counts).some(function (k) { return counts[k] === 3; });
-    var south = state.voiceStyle !== "natural";
+    var style = state.voiceStyle || "south";
     var phrase;
-    if (triple) phrase = south ? "Dạ, ba con " + names[0] + " nghen." : "Ba con " + names[0] + ".";
-    else phrase = south ? "Dạ, kết quả là... " + names.join(", ") + " nghen." : "Kết quả: " + names.join(", ");
+    if (style === "central") {
+      phrase = triple ? "Dạ, ba con " + names[0] + " nghe." : "Dạ, kết quả là... " + names.join(", ") + " nghe.";
+    } else if (style === "natural") {
+      phrase = triple ? "Ba con " + names[0] + "." : "Kết quả: " + names.join(", ");
+    } else {
+      phrase = triple ? "Dạ, ba con " + names[0] + " nghen." : "Dạ, kết quả là... " + names.join(", ") + " nghen.";
+    }
     say(phrase, false);
   }
 
@@ -403,6 +422,14 @@
     var i = state.players.indexOf(p);
     el.innerHTML = '<img src="' + seatSrc(p, i) + '" alt="" style="--c:' + COLORS[p.color] + '">' +
       "<span>Gửi: " + esc(p.name) + "</span><i>▾</i>";
+  }
+
+  function vnRenderWhoRow() {
+    var box = $("vnWhoRow");
+    if (!box) return;
+    box.innerHTML = state.players.map(function (p, i) {
+      return '<button type="button" class="vn-who' + (p.id === VN.senderId ? " on" : "") + '" data-vnwho="' + p.id + '" title="' + esc(p.name) + '" style="--c:' + COLORS[p.color] + '"><img src="' + seatSrc(p, i) + '" alt="' + esc(p.name) + '"></button>';
+    }).join("");
   }
 
   function vnRender() {
@@ -624,6 +651,7 @@
     $("vnPanel").hidden = false;
     VN.senderId = vnSender().id;
     vnRenderFrom();
+    vnRenderWhoRow();
     vnRender();
   }
 
@@ -644,6 +672,14 @@
       var i = state.players.indexOf(p);
       VN.senderId = state.players[(i + 1) % state.players.length].id;
       vnRenderFrom();
+      vnRenderWhoRow();
+    };
+    $("vnWhoRow").onclick = function (e) {
+      var b = e.target.closest("[data-vnwho]");
+      if (!b) return;
+      VN.senderId = b.getAttribute("data-vnwho");
+      vnRenderFrom();
+      vnRenderWhoRow();
     };
     $("vnList").onclick = function (e) {
       var b = e.target.closest("[data-play]");
@@ -779,7 +815,7 @@
       '<button type="button" data-act="repeat">Đặt giống ván trước</button>' +
       '<button type="button" data-act="sound">Âm thanh: ' + (state.sound ? "Bật" : "Tắt") + "</button>" +
       '<button type="button" data-act="voice">Giọng đọc: ' + esc(voiceLabel()) + "</button>" +
-      '<button type="button" data-act="style">Kiểu đọc: ' + (state.voiceStyle === "natural" ? "Tự nhiên" : "Miền Tây nhẹ nhàng") + "</button>" +
+      '<button type="button" data-act="style">Kiểu đọc: ' + voiceStyleLabel() + "</button>" +
       '<button type="button" data-act="full">Toàn màn hình</button>' +
       '<button type="button" data-act="fit">Kiểu bàn: ' + (state.fit === "cover" ? "Tràn viền" : "Trọn bàn") + "</button>" +
       '<button type="button" data-act="rename">Đổi tên ' + esc(p.name) + "</button>" +
@@ -806,7 +842,7 @@
     if (!vs.length) { toast("Máy chưa có giọng tiếng Việt"); return; }
     openModal(
       '<button class="close" type="button" data-close>×</button><h3>Giọng đọc</h3>' +
-      '<p class="pick-note">Giọng miền Tây phụ thuộc giọng đã cài trên máy. Chọn giọng nữ nghe mềm nhất — trên iPad thường là Linh. Chạm một giọng để nghe thử.</p>' +
+      '<p class="pick-note">Giọng vùng miền phụ thuộc giọng đã cài trên máy. Muốn Đà Nẵng, chọn giọng nữ miền Trung nếu có; kiểu đọc miền Trung chỉ đổi cách nói. Chạm một giọng để nghe thử.</p>' +
       '<div class="menu-list">' +
       '<button type="button" data-voice="-1">Tự động (ưu tiên giọng nữ)</button>' +
       vs.map(function (v, i) {
@@ -822,7 +858,7 @@
       state.voiceName = i >= 0 ? vs[i].name : "";
       closeModal();
       save();
-      say(state.voiceStyle === "natural" ? "Kết quả: Gà, Nai, Tôm" : "Dạ, kết quả là... Gà, Nai, Tôm nghen.", true);
+      say(voicePreview(), true);
     };
   }
 
@@ -1667,10 +1703,12 @@
       }
       else if (act === "voice") { closeModal(); openVoicePicker(); }
       else if (act === "style") {
-        state.voiceStyle = state.voiceStyle === "natural" ? "south" : "natural";
+        var order = ["south", "central", "natural"];
+        var at = order.indexOf(state.voiceStyle || "south");
+        state.voiceStyle = order[(at + 1) % order.length];
         save();
         closeModal();
-        say(state.voiceStyle === "natural" ? "Kết quả: Gà, Nai, Tôm" : "Dạ, kết quả là... Gà, Nai, Tôm nghen.", true);
+        say(voicePreview(), true);
         openMenu();
       } else if (act === "rename") openRename();
       else if (act === "gift") { closeModal(); gift(state.active, 50); }

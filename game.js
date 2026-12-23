@@ -1025,6 +1025,9 @@
     if (ONLINE.active || ONLINE.host || ONLINE.claiming) return;
     if (!window.Peer) return;
     onlineProbeClose();
+    if (state && state.players) {
+      state.players.forEach(function (p) { if (p.guest) p.online = false; });
+    }
     ONLINE.game = true;
     ONLINE.host = false;
     ONLINE.claiming = true;
@@ -1078,6 +1081,9 @@
     roomOff(true);
     ROOM.code = "";
     ONLINE.stopping = false;
+    if (state && state.players) {
+      state.players.forEach(function (p) { if (p.guest) p.online = false; });
+    }
     if (state && state.voiceRoom) state.voiceRoom.code = "";
     save();
     updateCallBtn();

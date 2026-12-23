@@ -12,12 +12,13 @@
 <link rel="icon" href="assets/icon-180.png">
 <link rel="apple-touch-icon" href="assets/icon-180.png">
 <title>Bầu Cua</title>
-<link rel="stylesheet" href="game.css?v=27">
+<link rel="stylesheet" href="game.css?v=28">
 </head>
 <body>
 <section id="home" class="screen on">
   <div class="home-actions">
     <button id="btnResume" class="btn-gold" type="button" hidden>Chơi tiếp</button>
+    <button id="btnJoin" class="btn-cream" type="button" hidden>Tham gia</button>
     <button id="btnNew" class="btn-cream" type="button">Ván mới</button>
   </div>
 </section>
@@ -67,8 +68,21 @@
 </section>
 
 <div id="modal" class="modal" hidden></div>
+<div class="rotate" id="rotate" hidden>
+  <div class="rot-card">
+    <div class="rot-ico" aria-hidden="true">
+      <svg viewBox="0 0 64 64"><rect x="21" y="5" width="22" height="42" rx="5" fill="none" stroke="currentColor" stroke-width="3"/><circle cx="32" cy="40" r="2.2" fill="currentColor"/><path d="M9 22a24 24 0 0 1 10-13M9 22v-8M9 22h8" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
+    </div>
+    <h3>Xoay ngang để chơi</h3>
+    <p>Bầu Cua cần màn hình ngang. Xoay điện thoại/tablet, hoặc bấm để vào toàn màn hình.</p>
+    <div class="rot-actions">
+      <button type="button" class="btn-gold" id="rotFull">Toàn màn hình</button>
+      <button type="button" class="btn-cream" id="rotSkip">Chơi dọc</button>
+    </div>
+  </div>
+</div>
 <div id="toast" role="status"></div>
 <canvas id="fx"></canvas>
-<script src="game.js?v=27"></script>
+<script src="game.js?v=28"></script>
 </body>
 </html>

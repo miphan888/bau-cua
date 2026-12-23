@@ -25,6 +25,7 @@
   var state = null;
   var animating = false;
   var toastTimer = 0;
+  var rotSkipped = false;
   var reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   function uid() {
@@ -107,6 +108,7 @@
     document.querySelectorAll(".screen").forEach(function (s) {
       s.classList.toggle("on", s.id === id);
     });
+    syncRotate();
   }
   function toast(msg) {
     var el = $("toast");
@@ -829,6 +831,8 @@
     if (!resume) return;
     resume.hidden = !saved;
     if (saved) resume.textContent = "Chơi tiếp";
+    var join = $("btnJoin");
+    if (join) join.hidden = !saved;
     var fresh = $("btnNew");
     if (fresh) {
       fresh.classList.toggle("btn-gold", !saved);
@@ -1371,11 +1375,47 @@
   }
 
   function goFull() {
+    if (!tryImmersive(false)) showInstall();
+  }
+  function lockLandscape() {
+    try {
+      if (screen.orientation && screen.orientation.lock) {
+        var p = screen.orientation.lock("landscape");
+        if (p && p.catch) p.catch(function () {});
+      }
+    } catch (e) {}
+  }
+  function tryImmersive(silent) {
     var el = document.documentElement;
     var fn = el.requestFullscreen || el.webkitRequestFullscreen;
-    if (!fn) { openModal(rulesHtml().replace("Cách chơi", "Hết màn hình") ); showInstall(); return; }
-    var p = fn.call(el);
-    if (p && p.catch) p.catch(showInstall);
+    if (!fn) { if (!silent) showInstall(); return false; }
+    var already = document.fullscreenElement || document.webkitFullscreenElement;
+    if (already) { lockLandscape(); return true; }
+    try {
+      var p = fn.call(el);
+      if (p && p.then) p.then(lockLandscape).catch(function () { if (!silent) showInstall(); });
+      else lockLandscape();
+    } catch (e) {
+      if (!silent) showInstall();
+      return false;
+    }
+    return true;
+  }
+  function maybeImmersive() {
+    var coarse = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
+    var standalone = window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone;
+    if (!coarse || standalone) return;
+    tryImmersive(true);
+  }
+  function screenOn(id) {
+    var el = $(id);
+    return !!(el && el.classList.contains("on"));
+  }
+  function syncRotate() {
+    var el = $("rotate");
+    if (!el) return;
+    var want = window.innerHeight > window.innerWidth && !rotSkipped && (screenOn("setup") || screenOn("table"));
+    el.hidden = !want;
   }
   function showInstall() {
     openModal(
@@ -1400,7 +1440,7 @@
         return;
       }
       if (t.id === "setupBack") { show("home"); paintHome(); return; }
-      if (t.id === "setupGo") { startFromSetup(); return; }
+      if (t.id === "setupGo") { maybeImmersive(); startFromSetup(); return; }
       if (t.hasAttribute("data-del")) {
         readNames();
         if (state.players.length <= (state.mode === "house" ? 1 : 2)) {
@@ -1786,6 +1826,7 @@
     bindVoice();
     $("btnNew").onclick = function () {
       Snd.unlock();
+      maybeImmersive();
       var savedNow = load();
       state = fresh();
       if (savedNow && savedNow.sound != null) state.sound = savedNow.sound;
@@ -1794,6 +1835,7 @@
     };
     $("btnResume").onclick = function () {
       Snd.unlock();
+      maybeImmersive();
       state = load() || fresh();
       state._payout = false;
       state._showOld = null;
@@ -1804,12 +1846,30 @@
       if (!state.dice || !state.dice.length || !state.layout || state.layout.length < 3) beginRound(true);
       else { paintTable(); save(); }
     };
+    $("btnJoin").onclick = function () {
+      Snd.unlock();
+      maybeImmersive();
+      state = load() || fresh();
+      state._payout = false;
+      state._showOld = null;
+      if (state.phase === "reveal") state.bets = {};
+      if (!layoutFits(state.layout)) state.layout = scatter();
+      show("table");
+      fitBoard();
+      if (!state.dice || !state.dice.length || !state.layout || state.layout.length < 3) beginRound(true);
+      else { paintTable(); save(); }
+      setTimeout(openJoin, 350);
+    };
     $("table").addEventListener("click", onTableClick);
-    window.addEventListener("resize", function () { fitBoard(); placePiles(); });
+    window.addEventListener("resize", function () { fitBoard(); placePiles(); syncRotate(); });
+    window.addEventListener("orientationchange", function () { setTimeout(syncRotate, 200); });
+    $("rotFull").onclick = function () { goFull(); };
+    $("rotSkip").onclick = function () { rotSkipped = true; syncRotate(); };
     document.addEventListener("keydown", onKey);
     document.addEventListener("pointerdown", function () { if (state) Snd.unlock(); }, { once: false });
     if (window.speechSynthesis) speechSynthesis.onvoiceschanged = function () {};
     bootHomeFacesAndTicket();
+    syncRotate();
     window.BC = { state: function () { return state; }, computePayout: computePayout, FACES: FACES };
   }
 

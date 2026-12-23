@@ -405,7 +405,18 @@
   var ONLINE = {
     game: false, host: false, active: false, me: null, peers: {}, requests: [],
     probePeer: null, probeConn: null, available: false, pending: false,
-    retry: null, stateTimer: null, stopping: false, claiming: false, autoPrompted: false
+    retry: null, stateTimer: null, stopping: false, claiming: false, autoPrompted: false,
+    netToastAt: 0
+  };
+  var GAME_VERSION = "49";
+  var PEER_CFG = {
+    iceServers: [
+      { urls: "stun:stun.l.google.com:19302" },
+      { urls: "stun:stun1.l.google.com:19302" },
+      { urls: "turn:openrelay.metered.ca:80", username: "openrelayproject", credential: "openrelayproject" },
+      { urls: "turn:openrelay.metered.ca:443", username: "openrelayproject", credential: "openrelayproject" },
+      { urls: "turn:openrelay.metered.ca:443?transport=tcp", username: "openrelayproject", credential: "openrelayproject" }
+    ]
   };
   var vnToastTimer = 0;
 
@@ -553,7 +564,7 @@
     ROOM.status = "wait";
     vnRenderRoom();
     var p;
-    try { p = new Peer(roomHostId(), { debug: 1 }); } catch (e) { roomRetryHost(); return; }
+    try { p = new Peer(roomHostId(), { debug: 1, config: PEER_CFG }); } catch (e) { roomRetryHost(); return; }
     ROOM.peer = p;
     p.on("open", function () {
       if (ROOM.peer !== p || !ROOM.on) return;
@@ -565,6 +576,7 @@
         ONLINE.host = true;
         ONLINE.game = true;
         updateCallBtn();
+        toast("Đã bật online · máy khác mở game để tham gia");
       }
       vnRenderRoom();
     });
@@ -581,6 +593,12 @@
         if (ROOM.claimOnly) { ROOM.claimOnly = false; onlineHostBusy(); return; }
         roomJoin();
         return;
+      }
+      if (ONLINE.claiming || ONLINE.host) {
+        if (!ONLINE.netToastAt || Date.now() - ONLINE.netToastAt > 15000) {
+          ONLINE.netToastAt = Date.now();
+          toast("Không kết nối được online — kiểm tra mạng");
+        }
       }
       roomRetryHost();
     });
@@ -599,7 +617,7 @@
     ROOM.status = "wait";
     vnRenderRoom();
     var p;
-    try { p = new Peer(undefined, { debug: 1 }); } catch (e) { roomRetryJoin(); return; }
+    try { p = new Peer(undefined, { debug: 1, config: PEER_CFG }); } catch (e) { roomRetryJoin(); return; }
     ROOM.peer = p;
     p.on("open", function () {
       if (ROOM.peer !== p || !ROOM.on) return;
@@ -1121,7 +1139,7 @@
     if (!window.Peer) return;
     onlineProbeClose();
     var p;
-    try { p = new Peer(undefined, { debug: 0 }); } catch (e) { return; }
+    try { p = new Peer(undefined, { debug: 0, config: PEER_CFG }); } catch (e) { return; }
     ONLINE.probePeer = p;
     p.on("open", function () {
       if (ONLINE.probePeer !== p) return;
@@ -1163,6 +1181,11 @@
         if (ONLINE.probeConn) { try { ONLINE.probeConn.close(); } catch (e) {} ONLINE.probeConn = null; }
         paintHome();
         onlineProbeRetry();
+      } else if (err && !ONLINE.active) {
+        if (!ONLINE.netToastAt || Date.now() - ONLINE.netToastAt > 15000) {
+          ONLINE.netToastAt = Date.now();
+          toast("Không kết nối được dịch vụ game — kiểm tra mạng");
+        }
       }
     });
     p.on("disconnected", function () {
@@ -1180,7 +1203,7 @@
   function openOnlineJoin() {
     if (ONLINE.active) return;
     if (!ONLINE.available || !ONLINE.probeConn || !ONLINE.probeConn.open) {
-      toast("Chưa thấy game đang mở");
+      toast("Chưa thấy game đang mở · nhờ chủ game kiểm tra ⋯ → Chơi online");
       onlineProbe();
       return;
     }
@@ -2076,7 +2099,8 @@
       '<button type="button" data-act="hist">Xem các ván</button>' +
       '<button type="button" data-act="rules">Cách chơi</button>' +
       '<button type="button" class="menu-danger" data-act="leave">Rời game</button>' +
-      "</div>"
+      "</div>" +
+      '<p class="menu-ver">Bản ' + GAME_VERSION + "</p>"
     );
   }
 
@@ -2112,7 +2136,8 @@
       '<button type="button" data-act="new">Ván mới từ đầu</button>' +
       '<button type="button" class="menu-danger" data-act="wipe">Xóa toàn bộ game…</button>' +
       '<button type="button" data-act="home">Về trang đầu</button>' +
-      "</div>"
+      "</div>" +
+      '<p class="menu-ver">Bản ' + GAME_VERSION + "</p>"
     );
   }
 
@@ -2161,7 +2186,10 @@
       fresh.classList.toggle("btn-cream", !!saved);
     }
     var online = $("btnOnline");
-    if (online) online.hidden = !(ONLINE.available && !ONLINE.active && !ONLINE.pending);
+    if (online) {
+      online.hidden = !(!ONLINE.active && !ONLINE.pending);
+      online.textContent = ONLINE.available ? "Có game đang mở · Tham gia" : "Tìm game đang mở";
+    }
   }
 
   function paintSetup() {
@@ -3127,8 +3155,9 @@
       '<button type="button" class="btn-gold" id="yesNew">Chơi lại</button></div>'
     );
     $("yesNew").onclick = function () {
-      if (ONLINE.host) onlineHostStop();
-      var keep = state.players.map(function (p, i) { return { name: p.name, color: p.color, seat: seatOf(p, i), guest: !!p.guest }; });
+      var keep = state.players.map(function (p, i) {
+        return { id: p.id, name: p.name, color: p.color, seat: seatOf(p, i), guest: !!p.guest, online: !!p.online };
+      });
       var sound = state.sound;
       var speak = state.speak;
       var mode = state.mode;
@@ -3136,12 +3165,13 @@
       state = fresh();
       state.players = keep.map(function (k, i) {
         var p = blankPlayer(i);
+        p.id = k.id;
         p.name = k.name;
         p.color = k.color;
         p.seat = k.seat;
         p.coins = start;
         p.guest = !!k.guest;
-        p.online = false;
+        p.online = !!k.online;
         return p;
       });
       state.sound = sound;
@@ -3150,6 +3180,8 @@
       state.startCoins = start;
       state.active = mode === "rotate" ? 1 : 0;
       state.chip = start >= 200 ? 10 : 5;
+      if (ONLINE.host && ROOM.on) state.voiceRoom = { code: LIVE_CODE };
+      save();
       closeModal();
       show("table");
       fitBoard();

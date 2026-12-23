@@ -496,27 +496,61 @@
       cell.classList.toggle("hot", n > 0 && state.phase === "reveal");
     });
     state._pop = null;
+    placePiles();
   }
 
   function coinPile(p, face, amt) {
-    var per = 8;
-    var left = amt;
     var pop = state._pop && state._pop.id === p.id && state._pop.face === face;
     var html = '<button type="button" class="pile" data-back="' + p.id + '" data-face="' + face + '" style="--c:' + COLORS[p.color] + '" aria-label="' + amt + '">';
-    while (left > 0) {
-      var n = left > per ? per : left;
-      left -= n;
-      html += '<span class="stack">';
-      for (var i = 0; i < n; i++) {
-        var x = (Math.random() * 3 - 1.5).toFixed(1);
-        var r = (Math.random() * 7 - 3.5).toFixed(1);
-        var last = pop && left === 0 && i === n - 1;
-        var z = 20 - i;
-        html += '<i class="usd' + (last ? " in" : "") + '" style="--x:' + x + 'px;--r:' + r + 'deg;z-index:' + z + '"></i>';
-      }
-      html += "</span>";
+    for (var i = 0; i < amt; i++) {
+      var x = (Math.random() * 2.6 - 1.3).toFixed(1);
+      var r = (Math.random() * 11 - 5.5).toFixed(1);
+      var last = pop && i === amt - 1;
+      html += '<i class="usd' + (last ? " in" : "") + '" style="--x:' + x + 'px;--r:' + r + 'deg;z-index:' + (i + 1) + '"></i>';
     }
     return html + "</button>";
+  }
+  function placePiles() {
+    var stage = $("stage");
+    if (!stage) return;
+    var dish = stage.getBoundingClientRect();
+    if (!dish.width) return;
+    var cx = dish.left + dish.width / 2;
+    var cy = dish.top + dish.height / 2;
+    var R = dish.width / 2 + 18;
+    document.querySelectorAll(".cell").forEach(function (cell) {
+      var r = cell.getBoundingClientRect();
+      var toks = cell.querySelector(".toks");
+      if (!toks || !r.width) return;
+      var dx = (r.left + r.width / 2) - cx;
+      var padY = r.height * 0.06;
+      var bandTop = r.top + padY;
+      var bandBottom = r.bottom - padY;
+      var top, height;
+      if (Math.abs(dx) < R) {
+        var dy = Math.sqrt(R * R - dx * dx);
+        var cutTop = cy - dy;
+        var cutBottom = cy + dy;
+        var above = Math.min(bandBottom, cutTop) - bandTop;
+        var below = bandBottom - Math.max(bandTop, cutBottom);
+        if (above >= below && above > 30) {
+          top = bandTop;
+          height = above;
+        } else if (below > 30) {
+          top = Math.max(bandTop, cutBottom);
+          height = below;
+        } else {
+          top = bandTop;
+          height = bandBottom - bandTop;
+        }
+      } else {
+        top = bandTop;
+        height = bandBottom - bandTop;
+      }
+      toks.style.top = (top - r.top) + "px";
+      toks.style.height = height + "px";
+      toks.style.bottom = "auto";
+    });
   }
   function debtTo(id) {
     return (state.debts || []).reduce(function (n, d) { return d.to === id ? n + d.amount : n; }, 0);
@@ -970,6 +1004,7 @@
     save();
     show("table");
     fitBoard();
+    placePiles();
     beginRound(true);
     maybeBanner();
   }
@@ -1261,7 +1296,7 @@
       maybeBanner();
     };
     $("table").addEventListener("click", onTableClick);
-    window.addEventListener("resize", fitBoard);
+    window.addEventListener("resize", function () { fitBoard(); placePiles(); });
     $("bannerHide").onclick = function () {
       $("fullBanner").hidden = true;
       try { sessionStorage.setItem("baucua-banner", "1"); } catch (e) {}

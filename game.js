@@ -781,6 +781,7 @@
       '<button type="button" data-act="voice">Giọng đọc: ' + esc(voiceLabel()) + "</button>" +
       '<button type="button" data-act="style">Kiểu đọc: ' + (state.voiceStyle === "natural" ? "Tự nhiên" : "Miền Tây nhẹ nhàng") + "</button>" +
       '<button type="button" data-act="full">Toàn màn hình</button>' +
+      '<button type="button" data-act="fit">Kiểu bàn: ' + (state.fit === "contain" ? "Trọn bàn" : "Tràn viền") + "</button>" +
       '<button type="button" data-act="rename">Đổi tên ' + esc(p.name) + "</button>" +
       '<button type="button" data-act="gift">Cho ' + esc(p.name) + " thêm 50 xu</button>" +
       '<button type="button" data-act="giftall">Cho tất cả thêm 50 xu</button>' +
@@ -1655,6 +1656,15 @@
         save();
         openMenu();
       } else if (act === "full") { closeModal(); goFull(); }
+      else if (act === "fit") {
+        state.fit = state.fit === "contain" ? "cover" : "contain";
+        save();
+        closeModal();
+        fitBoard();
+        placePiles();
+        toast(state.fit === "contain" ? "Trọn bàn: thấy đủ viền, hai bên nền mờ" : "Tràn viền: bàn phủ kín màn hình");
+        openMenu();
+      }
       else if (act === "voice") { closeModal(); openVoicePicker(); }
       else if (act === "style") {
         state.voiceStyle = state.voiceStyle === "natural" ? "south" : "natural";
@@ -1780,16 +1790,30 @@
     var vw = window.innerWidth;
     var vh = window.innerHeight;
     var ia = 1248 / 832;
-    var h = vh;
-    var w = vh * ia;
-    var x = (vw - w) / 2;
-    var y = 0;
+    var contain = state.fit === "contain";
+    var w, h, x, y;
+    if (contain) {
+      h = vh;
+      w = vh * ia;
+      x = (vw - w) / 2;
+      y = 0;
+    } else if (vw / vh > ia) {
+      w = vw;
+      h = vw / ia;
+      x = 0;
+      y = (vh - h) / 2;
+    } else {
+      h = vh;
+      w = vh * ia;
+      y = 0;
+      x = (vw - w) / 2;
+    }
     board.style.left = x + "px";
     board.style.top = y + "px";
     board.style.width = w + "px";
     board.style.height = h + "px";
     var table = $("table");
-    if (table) table.classList.toggle("widescreen", w < vw - 2);
+    if (table) table.classList.toggle("widescreen", contain && w < vw - 2);
   }
 
   function onKey(e) {

@@ -393,7 +393,7 @@
     status: "off", joinFails: 0,
     call: {
       on: false, ready: false, connected: false, ctx: null, local: null, localSrc: null,
-      calls: [], mixes: {}, guestSrc: {}, remoteSrc: null, retry: null,
+      calls: [], mixes: {}, guestSrc: {}, remoteSrc: null, retry: null, callTimer: null,
       fakeCtx: null, fakeOsc: null
     }
   };
@@ -715,6 +715,8 @@
     ROOM.call.connected = false;
     clearTimeout(ROOM.call.retry);
     ROOM.call.retry = null;
+    clearTimeout(ROOM.call.callTimer);
+    ROOM.call.callTimer = null;
     ROOM.call.calls.forEach(function (c) { try { c.close(); } catch (e) {} });
     ROOM.call.calls = [];
     if (ROOM.call.local) {
@@ -775,6 +777,8 @@
     ROOM.call.guestSrc = {};
     ROOM.call.remoteSrc = null;
     ROOM.call.retry = null;
+    clearTimeout(ROOM.call.callTimer);
+    ROOM.call.callTimer = null;
     updateCallBtn();
     vnStopAudio();
     callEnsureCtx();
@@ -800,6 +804,8 @@
   function callGuestRetry() {
     if (!ROOM.call.on || ROOM.host) return;
     clearTimeout(ROOM.call.retry);
+    clearTimeout(ROOM.call.callTimer);
+    ROOM.call.callTimer = null;
     ROOM.call.retry = setTimeout(function () {
       if (ROOM.call.on && !ROOM.host) callGuestConnect();
     }, 2500);
@@ -810,14 +816,24 @@
     if (!ROOM.call.on || ROOM.host || !ROOM.call.local) return;
     var p = ROOM.peer;
     if (!p || !ROOM.conn || !ROOM.conn.open) { callGuestRetry(); return; }
+    clearTimeout(ROOM.call.callTimer);
+    ROOM.call.callTimer = null;
     ROOM.call.calls.forEach(function (c) { try { c.close(); } catch (e) {} });
     ROOM.call.calls = [];
     var call;
     try { call = p.call(roomHostId(), ROOM.call.local); } catch (e) { callGuestRetry(); return; }
     if (!call) { callGuestRetry(); return; }
     ROOM.call.calls = [call];
+    ROOM.call.callTimer = setTimeout(function () {
+      if (!ROOM.call.on || ROOM.call.connected) return;
+      ROOM.call.calls.forEach(function (c) { try { c.close(); } catch (e) {} });
+      ROOM.call.calls = [];
+      callGuestRetry();
+    }, 4000);
     call.on("stream", function (stream) {
       if (!ROOM.call.on) return;
+      clearTimeout(ROOM.call.callTimer);
+      ROOM.call.callTimer = null;
       ROOM.call.connected = true;
       var ctx = callEnsureCtx();
       if (ROOM.call.remoteSrc) { try { ROOM.call.remoteSrc.disconnect(); } catch (e) {} }
@@ -826,6 +842,8 @@
       updateCallBtn();
     });
     call.on("close", function () {
+      clearTimeout(ROOM.call.callTimer);
+      ROOM.call.callTimer = null;
       if (!ROOM.call.on) return;
       if (ROOM.call.connected) {
         callStop(true);
@@ -835,6 +853,8 @@
       }
     });
     call.on("error", function () {
+      clearTimeout(ROOM.call.callTimer);
+      ROOM.call.callTimer = null;
       if (!ROOM.call.on) return;
       if (!ROOM.call.connected) callGuestRetry();
     });

@@ -1286,3 +1286,5 @@ body.grid .cell { outline: 2px dashed rgba(255, 40, 40, 0.85); }
   filter: drop-shadow(0 6px 6px rgba(0, 0, 0, 0.35));
   will-change: transform, opacity;
 }
+
+.pick-note { margin: 0 0 12px; font-size: 12.5px; line-height: 1.5; color: #7a6250; }

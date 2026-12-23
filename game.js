@@ -327,14 +327,18 @@
   function say(phrase, force) {
     if (!window.speechSynthesis) return;
     if (!state.speak && !force) return;
+    var south = state.voiceStyle !== "natural";
     var u = new SpeechSynthesisUtterance(phrase);
     u.lang = "vi-VN";
-    u.rate = 0.92;
-    u.pitch = 1.06;
-    u.volume = 1;
+    u.rate = south ? 0.86 : 0.94;
+    u.pitch = south ? 1.08 : 1.02;
+    u.volume = 0.95;
     var vi = pickViVoice();
     if (!vi) return;
-    if (/male|nam minh|\ban\b/i.test(vi.name || "")) { u.pitch = 1.12; u.rate = 0.9; }
+    if (/male|nam minh|\ban\b/i.test(vi.name || "")) {
+      u.pitch = south ? 1.14 : 1.06;
+      u.rate = south ? 0.84 : 0.92;
+    }
     u.voice = vi;
     speechSynthesis.cancel();
     speechSynthesis.speak(u);
@@ -346,7 +350,10 @@
     var counts = {};
     dice.forEach(function (id) { counts[id] = (counts[id] || 0) + 1; });
     var triple = Object.keys(counts).some(function (k) { return counts[k] === 3; });
-    var phrase = triple ? "Tam " + names[0] : "Kết quả: " + names.join(", ");
+    var south = state.voiceStyle !== "natural";
+    var phrase;
+    if (triple) phrase = south ? "Dạ, ba con " + names[0] + " nghen." : "Ba con " + names[0] + ".";
+    else phrase = south ? "Dạ, kết quả là... " + names.join(", ") + " nghen." : "Kết quả: " + names.join(", ");
     say(phrase, false);
   }
 
@@ -448,6 +455,7 @@
       '<button type="button" data-act="repeat">Đặt giống ván trước</button>' +
       '<button type="button" data-act="sound">Âm thanh: ' + (state.sound ? "Bật" : "Tắt") + "</button>" +
       '<button type="button" data-act="voice">Giọng đọc: ' + esc(voiceLabel()) + "</button>" +
+      '<button type="button" data-act="style">Kiểu đọc: ' + (state.voiceStyle === "natural" ? "Tự nhiên" : "Miền Tây nhẹ nhàng") + "</button>" +
       '<button type="button" data-act="full">Toàn màn hình</button>' +
       '<button type="button" data-act="rename">Đổi tên ' + esc(p.name) + "</button>" +
       '<button type="button" data-act="gift">Cho ' + esc(p.name) + " thêm 50 xu</button>" +
@@ -473,9 +481,13 @@
     if (!vs.length) { toast("Máy chưa có giọng tiếng Việt"); return; }
     openModal(
       '<button class="close" type="button" data-close>×</button><h3>Giọng đọc</h3>' +
+      '<p class="pick-note">Giọng miền Tây phụ thuộc giọng đã cài trên máy. Chọn giọng nữ nghe mềm nhất — trên iPad thường là Linh. Chạm một giọng để nghe thử.</p>' +
       '<div class="menu-list">' +
       '<button type="button" data-voice="-1">Tự động (ưu tiên giọng nữ)</button>' +
-      vs.map(function (v, i) { return '<button type="button" data-voice="' + i + '">' + esc(v.name) + "</button>"; }).join("") +
+      vs.map(function (v, i) {
+        var female = /hoaimy|hoài my|linh|mai|thảo|thao|lan|hương|huong|ngọc|ngoc|female|nữ/i.test(v.name || "");
+        return '<button type="button" data-voice="' + i + '">' + esc(v.name) + (female ? " · nữ" : "") + "</button>";
+      }).join("") +
       "</div>"
     );
     $("modal").querySelector(".menu-list").onclick = function (e) {
@@ -485,7 +497,7 @@
       state.voiceName = i >= 0 ? vs[i].name : "";
       closeModal();
       save();
-      say("Kết quả: Gà, Nai, Tôm", true);
+      say(state.voiceStyle === "natural" ? "Kết quả: Gà, Nai, Tôm" : "Dạ, kết quả là... Gà, Nai, Tôm nghen.", true);
     };
   }
 
@@ -1275,7 +1287,13 @@
         openMenu();
       } else if (act === "full") { closeModal(); goFull(); }
       else if (act === "voice") { closeModal(); openVoicePicker(); }
-      else if (act === "rename") openRename();
+      else if (act === "style") {
+        state.voiceStyle = state.voiceStyle === "natural" ? "south" : "natural";
+        save();
+        closeModal();
+        say(state.voiceStyle === "natural" ? "Kết quả: Gà, Nai, Tôm" : "Dạ, kết quả là... Gà, Nai, Tôm nghen.", true);
+        openMenu();
+      } else if (act === "rename") openRename();
       else if (act === "gift") { closeModal(); gift(state.active, 50); }
       else if (act === "giftall") {
         closeModal();

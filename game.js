@@ -573,23 +573,19 @@
     return "left:" + (cx - size / 2) + "%;top:" + (cy - size / 2) + "%;width:" + size + "%;transform:rotate(" + spot.rot + "deg)";
   }
   function renderDice() {
-    var plate = $("dicePlate");
-    var lift = $("diceLift");
-    if (!plate || !lift) return;
+    var box = $("dice");
+    if (!box) return;
     if (!state.dice || !state.dice.length || !state.layout || state.layout.length < 3) {
-      plate.innerHTML = "";
-      lift.innerHTML = "";
+      box.innerHTML = "";
       return;
     }
-    var plateWell = [23, 30, 77, 70];
-    var liftWell = [34, 66, 66, 82];
-    plate.innerHTML = state.dice.map(function (id, i) {
+    var x0 = 24, y0 = 38, x1 = 76, y1 = 62, size = 13;
+    box.innerHTML = state.dice.map(function (id, i) {
+      var s = state.layout[i];
+      var left = x0 + s.u * (x1 - x0 - size);
+      var top = y0 + s.v * (y1 - y0 - size);
       var f = faceOf(id);
-      return '<img src="' + f.die + '" alt="' + f.name + '" style="' + dieStyle(plateWell, 18, state.layout[i]) + '">';
-    }).join("");
-    lift.innerHTML = state.dice.map(function (id, i) {
-      var f = faceOf(id);
-      return '<img src="' + f.die + '" alt="' + f.name + '" style="' + dieStyle(liftWell, 13, state.layout[i]) + '">';
+      return '<img src="' + f.die + '" alt="' + f.name + '" style="left:' + left + '%;top:' + top + '%;width:' + size + '%;transform:rotate(' + s.rot + 'deg)">';
     }).join("");
   }
   function paintStage() {
@@ -599,13 +595,7 @@
       stage.classList.remove("shake", "lift", "open", "covered");
       stage.classList.add(state.phase === "reveal" ? "open" : "covered");
     }
-    if (state.phase === "reveal" || stage.classList.contains("lift") || stage.classList.contains("open")) renderDice();
-    else {
-      var plate = $("dicePlate");
-      var lift = $("diceLift");
-      if (plate) plate.innerHTML = "";
-      if (lift) lift.innerHTML = "";
-    }
+    renderDice();
     if (state.phase === "reveal" && state.dice.length) {
       $("callout").innerHTML = state.dice.map(function (id) {
         var f = faceOf(id);

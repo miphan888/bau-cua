@@ -1003,6 +1003,7 @@
         });
       });
       var pack = applyResult(state.dice);
+      state.bets = {};
       state.phase = "reveal";
       state._showOld = before;
       state._payout = true;
@@ -1436,6 +1437,7 @@
       state = load() || fresh();
       state._payout = false;
       state._showOld = null;
+      if (state.phase === "reveal") state.bets = {};
       if (!layoutFits(state.layout)) state.layout = scatter();
       show("table");
       fitBoard();

@@ -475,7 +475,7 @@
     box.innerHTML = BOARD.map(function (id) {
       var f = faceOf(id);
       return '<button type="button" class="cell" data-face="' + id + '" aria-label="Đặt vào ' + f.name + '">' +
-        '<span class="toks"></span><span class="mult" hidden></span><span class="nm">' + f.name + "</span></button>";
+        '<span class="toks"></span></button>';
     }).join("");
   }
 
@@ -488,24 +488,27 @@
       var html = "";
       state.players.forEach(function (p) {
         var amt = (state.bets[p.id] || {})[id] || 0;
-        if (amt) {
-          html += '<button type="button" class="tok" data-back="' + p.id + '" data-face="' + id + '" style="--c:' + COLORS[p.color] + '">' +
-            esc(mark(p.name)) + " " + amt + "</button>";
-        }
+        if (amt) html += coinPile(p, id, amt);
       });
       toks.innerHTML = html;
       var n = counts[id] || 0;
       cell.classList.toggle("hot", n > 0 && state.phase === "reveal");
-      var mult = cell.querySelector(".mult");
-      if (n > 1 && state.phase === "reveal") {
-        mult.hidden = false;
-        mult.textContent = "×" + n;
-      } else {
-        mult.hidden = true;
-      }
     });
   }
 
+  function coinPile(p, face, amt) {
+    var per = 8;
+    var left = amt;
+    var html = '<button type="button" class="pile" data-back="' + p.id + '" data-face="' + face + '" style="--c:' + COLORS[p.color] + '" aria-label="' + amt + '">';
+    while (left > 0) {
+      var n = left > per ? per : left;
+      left -= n;
+      html += '<span class="stack">';
+      for (var i = 0; i < n; i++) html += '<i class="usd"></i>';
+      html += "</span>";
+    }
+    return html + "</button>";
+  }
   function debtTo(id) {
     return (state.debts || []).reduce(function (n, d) { return d.to === id ? n + d.amount : n; }, 0);
   }
@@ -1089,7 +1092,7 @@
     var t = e.target.closest("button");
     if (!t) return;
     if (t.classList.contains("cell")) { place(t.getAttribute("data-face")); return; }
-    if (t.classList.contains("tok")) { takeBack(t.getAttribute("data-back"), t.getAttribute("data-face")); return; }
+    if (t.classList.contains("pile") || t.classList.contains("tok")) { takeBack(t.getAttribute("data-back"), t.getAttribute("data-face")); return; }
     if (t.hasAttribute("data-chip")) {
       state.chip = Number(t.getAttribute("data-chip"));
       paintTray();

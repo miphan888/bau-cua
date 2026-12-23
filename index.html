@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Bầu Cua">
+<meta name="theme-color" content="#6E1518">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="assets/icon-180.png">
+<title>Bầu Cua</title>
+<link rel="stylesheet" href="game.css">
+</head>
+<body>
+<section id="home" class="screen on">
+  <div class="home-card">
+    <div class="home-faces" id="homeFaces"></div>
+    <h1>Bầu Cua</h1>
+    <p class="sub">Tôm · Cá · Gà · Nai</p>
+    <img class="hero" src="assets/IMG_2899.png" alt="Chén bầu cua">
+    <div class="home-actions">
+      <button id="btnNew" class="btn-gold" type="button">Chơi mới</button>
+      <button id="btnResume" class="btn-cream" type="button" hidden>Chơi tiếp</button>
+    </div>
+    <p class="home-note">Xu chơi trong nhà, cả nhà cùng đặt trên một màn hình. Không phải tiền thật.</p>
+    <div class="ipad-ticket">
+      <div class="ticket-k">Chơi hết màn hình trên iPad</div>
+      <ol>
+        <li>Mở trang này bằng Safari.</li>
+        <li>Bấm nút Chia sẻ, chọn Thêm vào Màn hình chính.</li>
+        <li>Mở biểu tượng Bầu Cua. Không còn thanh Safari.</li>
+      </ol>
+    </div>
+  </div>
+</section>
+
+<section id="setup" class="screen">
+  <div class="setup-card" id="setupCard"></div>
+</section>
+
+<section id="table" class="screen">
+  <header class="top">
+    <div class="brand">BẦU CUA</div>
+    <div class="top-meta" id="topMeta"></div>
+    <div class="top-actions">
+      <button type="button" id="btnSound" title="Âm thanh" aria-label="Âm thanh">♪</button>
+      <button type="button" id="btnFull" title="Toàn màn hình" aria-label="Toàn màn hình">⛶</button>
+      <button type="button" id="btnHelp" title="Cách chơi" aria-label="Cách chơi">?</button>
+      <button type="button" id="btnMenu" title="Menu" aria-label="Menu">⋯</button>
+    </div>
+  </header>
+  <div class="table">
+    <div class="board-wrap">
+      <div class="board" id="board">
+        <img class="mat" src="assets/board.jpg" alt="Bàn bầu cua tôm cá gà nai">
+        <div class="hits" id="hits"></div>
+      </div>
+    </div>
+    <aside class="stage-col">
+      <div class="stage-art" id="stage">
+        <img class="layer plate" src="assets/IMG_2900.png" alt="">
+        <div class="dice" id="dice"></div>
+        <img class="layer lift" src="assets/IMG_2919.png" alt="">
+        <img class="layer bowl" src="assets/IMG_2899.png" alt="Chén đang đậy">
+      </div>
+      <p class="hint" id="hint"></p>
+      <button type="button" id="act" class="btn-gold">Lắc</button>
+      <div class="callout" id="callout"></div>
+      <div class="pay" id="pay"></div>
+    </aside>
+  </div>
+  <footer class="dock">
+    <div class="players" id="players"></div>
+    <div class="tray" id="tray"></div>
+  </footer>
+</section>
+
+<div id="modal" class="modal" hidden></div>
+<div id="toast" role="status"></div>
+<canvas id="fx"></canvas>
+<div class="full-banner" id="fullBanner" hidden>
+  <p>Bấm để chơi hết màn hình iPad. Nếu vẫn còn thanh trình duyệt, thêm game vào Màn hình chính.</p>
+  <button type="button" class="btn-gold" id="bannerFull">Hết màn hình</button>
+  <button type="button" class="icon-btn" id="bannerHide" aria-label="Đóng">×</button>
+</div>
+<script src="game.js"></script>
+</body>
+</html>

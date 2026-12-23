@@ -1377,6 +1377,29 @@ body.grid .cell { outline: 2px dashed rgba(255, 40, 40, 0.85); }
 }
 .vn-who img { width: 100%; height: 100%; border-radius: 50%; display: block; }
 .vn-who.on { opacity: 1; box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--gold-2, #a97832); transform: scale(1.08); }
+.vn-room { display: flex; align-items: center; gap: 7px; padding: 8px 12px 0; font-size: 12px; color: #7d5a3a; }
+.vn-room-dot { width: 8px; height: 8px; border-radius: 50%; background: #cbb99d; flex: 0 0 auto; }
+.vn-room.on .vn-room-dot { background: #2f9e5f; box-shadow: 0 0 0 3px rgba(47, 158, 95, 0.16); }
+.vn-room span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vn-room button { margin-left: auto; flex: 0 0 auto; border: 1px solid #e0c9a4; background: #fff8ea; color: #7a4a1e; border-radius: 999px; padding: 4px 11px; font: 700 11px/1.2 inherit; cursor: pointer; }
+.vn-room button:hover { background: #fff; }
+.vn-toast { position: fixed; top: calc(12px + env(safe-area-inset-top)); left: 50%; transform: translate(-50%, -8px); z-index: 90; display: flex; align-items: center; gap: 8px; max-width: min(520px, 86vw); padding: 11px 16px; border-radius: 14px; background: rgba(58, 15, 11, 0.95); color: #ffeccb; border: 1px solid #c9a15c; box-shadow: 0 12px 30px rgba(40, 10, 6, 0.35); font: 600 13px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; cursor: pointer; opacity: 0; pointer-events: none; transition: opacity 0.18s ease, transform 0.18s ease; }
+.vn-toast.on { opacity: 1; pointer-events: auto; transform: translate(-50%, 0); }
+.vn-toast b { color: #ffd98a; }
+.room-code { display: flex; gap: 8px; margin: 10px 0 4px; }
+.room-code input { flex: 1; min-width: 0; font: 800 20px/1 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0.2em; text-transform: uppercase; text-align: center; border: 1px solid #e2cfa8; border-radius: 12px; padding: 13px 8px; background: #fffdf7; color: #5a2a12; outline: none; }
+.room-code input:focus { border-color: #b98a3e; box-shadow: 0 0 0 3px rgba(185, 138, 62, 0.16); }
+.room-code button { flex: 0 0 auto; border: 1px solid #e0c9a4; background: #fff8ea; color: #7a4a1e; border-radius: 11px; padding: 0 12px; font: 700 12px/1.2 inherit; cursor: pointer; }
+.room-actions { display: flex; gap: 8px; margin-top: 12px; }
+.room-actions button { border: 1px solid #e0c9a4; background: #fff8ea; color: #7a4a1e; border-radius: 11px; padding: 11px 12px; font: 700 12px/1.2 inherit; cursor: pointer; }
+.room-actions .btn-gold { flex: 1; border: 0; }
+@media (max-height: 520px) {
+  .vn { top: calc(6px + env(safe-area-inset-top)); max-height: calc(100vh - 12px); width: min(330px, calc(100vw - 16px)); }
+  .vn-list { min-height: 0; }
+  .vn-from { margin-top: 6px; }
+  .vn-who-row { padding-top: 5px; }
+  .vn-room { padding-top: 5px; }
+}
 .vn-list {
   flex: 1;
   min-height: 180px;

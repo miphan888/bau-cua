@@ -81,7 +81,8 @@
       sound: true,
       speak: true,
       lastBets: {},
-      result: null
+      result: null,
+      voiceRoom: { code: "" }
     };
   }
 
@@ -94,6 +95,7 @@
       data.players.forEach(function (p, i) { p.seat = seatOf(p, i); });
       if (!data.debts) data.debts = [];
       if (!data.layout) data.layout = [];
+      if (!data.voiceRoom) data.voiceRoom = { code: "" };
       if (data.layout.length && data.layout[0].x == null) data.layout = [];
       return data;
     } catch (e) {
@@ -384,6 +386,336 @@
     analyser: null, actx: null, wave: [], cancel: false, audio: null, playingId: null
   };
 
+  var ROOM = {
+    code: "", on: false, es: null, clientId: "", seen: {}, since: 0,
+    retry: null, audio: null, unlocked: false, status: "off"
+  };
+  var vnToastTimer = 0;
+
+  function roomCodeClean(v) {
+    return String(v || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6);
+  }
+  function roomNewCode() {
+    var chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    var s = "";
+    for (var i = 0; i < 6; i++) s += chars.charAt(Math.floor(Math.random() * chars.length));
+    return s;
+  }
+  function roomTopic() { return "baucua-v1-" + String(ROOM.code || "").toLowerCase(); }
+  function roomSavedCode() {
+    if (ROOM.code) return ROOM.code;
+    if (state && state.voiceRoom) return roomCodeClean(state.voiceRoom.code);
+    return "";
+  }
+
+  function vnRenderRoom() {
+    var bar = $("vnRoomBar");
+    if (!bar) return;
+    bar.classList.toggle("on", !!ROOM.on);
+    var txt = $("vnRoomTxt");
+    var btn = $("vnRoomBtn");
+    if (!txt || !btn) return;
+    if (ROOM.on) {
+      txt.textContent = "Phòng " + ROOM.code + (ROOM.status === "on" ? " · đang nghe" : " · đang kết nối");
+      btn.textContent = "Tắt";
+    } else {
+      txt.textContent = "Chưa bật phòng thoại";
+      btn.textContent = "Bật";
+    }
+  }
+
+  function roomSilentUrl() {
+    try {
+      var n = 1600;
+      var buf = new ArrayBuffer(44 + n);
+      var v = new DataView(buf);
+      function ws(o, s) { for (var i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); }
+      ws(0, "RIFF"); v.setUint32(4, 36 + n, true); ws(8, "WAVEfmt ");
+      v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+      v.setUint32(24, 8000, true); v.setUint32(28, 8000, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true);
+      ws(36, "data"); v.setUint32(40, n, true);
+      var u8 = new Uint8Array(buf);
+      for (var i = 44; i < u8.length; i++) u8[i] = 128;
+      return URL.createObjectURL(new Blob([buf], { type: "audio/wav" }));
+    } catch (e) { return ""; }
+  }
+
+  function roomUnlockAudio() {
+    try {
+      if (!ROOM.audio) {
+        ROOM.audio = new Audio();
+        ROOM.audio.preload = "auto";
+        ROOM.audio.setAttribute("playsinline", "");
+      }
+      if (!ROOM.unlocked) {
+        ROOM.audio.src = ROOM.silent || (ROOM.silent = roomSilentUrl());
+        var p = ROOM.audio.play();
+        var done = function () {
+          ROOM.unlocked = true;
+          try { ROOM.audio.pause(); ROOM.audio.currentTime = 0; } catch (e) {}
+        };
+        if (p && p.then) p.then(done).catch(function () {});
+        else done();
+      }
+    } catch (e) {}
+  }
+
+  function roomOff(silent) {
+    ROOM.on = false;
+    ROOM.status = "off";
+    clearTimeout(ROOM.retry);
+    ROOM.retry = null;
+    if (ROOM.es) {
+      try { ROOM.es.close(); } catch (e) {}
+      ROOM.es = null;
+    }
+    if (ROOM.audio) { try { ROOM.audio.pause(); } catch (e) {} }
+    vnRenderRoom();
+    if (!silent) toast("Đã tắt phòng thoại");
+  }
+
+  function roomOn(code) {
+    code = roomCodeClean(code);
+    if (code.length < 4) { toast("Mã phòng cần ít nhất 4 ký tự"); return false; }
+    roomOff(true);
+    ROOM.code = code;
+    ROOM.on = true;
+    ROOM.status = "wait";
+    ROOM.clientId = uid();
+    ROOM.seen = {};
+    ROOM.since = Math.floor(Date.now() / 1000);
+    if (!state.voiceRoom) state.voiceRoom = { code: "" };
+    state.voiceRoom.code = code;
+    save();
+    roomUnlockAudio();
+    roomConnect();
+    vnRenderRoom();
+    return true;
+  }
+
+  function roomRetry() {
+    if (!ROOM.on) return;
+    clearTimeout(ROOM.retry);
+    ROOM.retry = setTimeout(function () { roomConnect(); }, 3000);
+  }
+
+  function roomConnect() {
+    if (!ROOM.on) return;
+    if (ROOM.es) {
+      try { ROOM.es.close(); } catch (e) {}
+      ROOM.es = null;
+    }
+    clearTimeout(ROOM.retry);
+    ROOM.retry = null;
+    ROOM.status = "wait";
+    vnRenderRoom();
+    var now = Math.floor(Date.now() / 1000);
+    var since = Math.max(ROOM.since || 0, now - 120);
+    var url = "https://ntfy.sh/" + roomTopic() + "/sse?since=" + since;
+    var es;
+    try { es = new EventSource(url); } catch (e) { roomRetry(); return; }
+    ROOM.es = es;
+    es.onopen = function () {
+      if (ROOM.es !== es) return;
+      ROOM.status = "on";
+      vnRenderRoom();
+    };
+    es.onerror = function () {
+      if (ROOM.es !== es) return;
+      ROOM.status = "wait";
+      vnRenderRoom();
+      try { es.close(); } catch (e) {}
+      if (ROOM.es === es) ROOM.es = null;
+      roomRetry();
+    };
+    es.onmessage = function (ev) {
+      if (ROOM.es !== es) return;
+      roomReceive(ev.data);
+    };
+  }
+
+  function roomReceive(raw) {
+    var msg;
+    try { msg = JSON.parse(raw); } catch (e) { return; }
+    if (!msg || msg.event !== "message" || !msg.id) return;
+    if (ROOM.seen[msg.id]) return;
+    ROOM.seen[msg.id] = 1;
+    if (msg.time) ROOM.since = Math.max(ROOM.since, msg.time - 1);
+    if (!msg.attachment || !msg.attachment.url) return;
+    if (msg.attachment.size && msg.attachment.size > 3 * 1024 * 1024) return;
+    var meta = null;
+    try { meta = JSON.parse(msg.message || ""); } catch (e) {}
+    if (!meta || meta.v !== 1) return;
+    if (meta.client && meta.client === ROOM.clientId) return;
+    var id = "r" + msg.id;
+    if (VN.notes.some(function (n) { return n.id === id; })) return;
+    var name;
+    try { name = decodeURIComponent(meta.name || ""); } catch (e) { name = ""; }
+    name = String(name || "Khách").slice(0, 24);
+    var dur = Math.max(0.5, Math.min(60, Number(meta.dur) || 0));
+    var wave = [];
+    if (Array.isArray(meta.wave)) {
+      wave = meta.wave.slice(0, 60).map(Number).filter(function (v) { return !isNaN(v); });
+    }
+    var seat = SEATS.indexOf(meta.seat) >= 0 ? meta.seat : SEATS[0];
+    fetch(msg.attachment.url).then(function (r) { return r.blob(); }).then(function (blob) {
+      var note = {
+        id: id,
+        playerId: "",
+        fromName: name,
+        fromSeat: seat,
+        fromColor: Number(meta.color) || 0,
+        url: URL.createObjectURL(blob),
+        dur: dur,
+        wave: wave,
+        at: (msg.time || 0) * 1000,
+        remote: true
+      };
+      VN.notes.push(note);
+      if (VN.notes.length > 40) {
+        var old = VN.notes.shift();
+        try { URL.revokeObjectURL(old.url); } catch (e) {}
+      }
+      vnRender();
+      roomAutoPlay(note);
+    }).catch(function () {});
+  }
+
+  function roomAutoPlay(note) {
+    showVoiceToast(note);
+    vnPlayNote(note, true);
+  }
+
+  function showVoiceToast(note) {
+    var el = $("vnToast");
+    if (!el) return;
+    el.innerHTML = "🔊 <b>" + esc(note.fromName || "Khách") + "</b> vừa gửi tin nhắn thoại · chạm để nghe lại";
+    el.hidden = false;
+    el.classList.add("on");
+    el.onclick = function () {
+      var n = null;
+      VN.notes.forEach(function (x) { if (x.id === note.id) n = x; });
+      if (!n) return;
+      openVoice();
+      vnPlayNote(n, false);
+      hideVoiceToast();
+    };
+    clearTimeout(vnToastTimer);
+    vnToastTimer = setTimeout(hideVoiceToast, 6500);
+  }
+
+  function hideVoiceToast() {
+    var el = $("vnToast");
+    if (!el) return;
+    el.classList.remove("on");
+    el.hidden = true;
+    el.onclick = null;
+    clearTimeout(vnToastTimer);
+  }
+
+  function roomPublish(blob, dur, sender, wave) {
+    if (!ROOM.on || !ROOM.code) return;
+    var si = state.players.indexOf(sender);
+    var meta = {
+      v: 1,
+      client: ROOM.clientId,
+      name: encodeURIComponent(sender.name || "Khách"),
+      dur: Math.round(dur * 10) / 10,
+      seat: seatOf(sender, si),
+      color: sender.color || 0,
+      wave: (wave || []).slice(-24).map(function (v) { return Math.round(v * 100) / 100; })
+    };
+    var type = String(blob.type || "");
+    var ext = type.indexOf("mp4") >= 0 ? "m4a" : type.indexOf("ogg") >= 0 ? "ogg" : "webm";
+    fetch("https://ntfy.sh/" + roomTopic(), {
+      method: "PUT",
+      headers: {
+        "Filename": "voice-" + Date.now() + "." + ext,
+        "Title": "Bau Cua",
+        "Tags": "bau-cua",
+        "Message": JSON.stringify(meta)
+      },
+      body: blob
+    }).then(function (r) {
+      if (!r.ok) throw new Error("publish " + r.status);
+    }).catch(function () {
+      toast("Không gửi được lên phòng thoại");
+    });
+  }
+
+  function roomCopy(txt) {
+    var done = function () { toast("Đã chép mã phòng " + txt); };
+    var fallback = function () {
+      try {
+        var t = document.createElement("textarea");
+        t.value = txt;
+        t.style.position = "fixed";
+        t.style.opacity = "0";
+        document.body.appendChild(t);
+        t.select();
+        document.execCommand("copy");
+        document.body.removeChild(t);
+        done();
+      } catch (e) { toast("Mã phòng: " + txt); }
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(txt).then(done).catch(fallback);
+    } else fallback();
+  }
+
+  function openRoomModal() {
+    var on = !!ROOM.on;
+    var code = on ? ROOM.code : (roomSavedCode() || roomNewCode());
+    if (!on) ROOM.code = code;
+    var html =
+      '<button class="close" type="button" data-close aria-label="Đóng">×</button>' +
+      "<h3>Phòng thoại</h3>" +
+      '<p class="pick-note">Cả nhà mở cùng một mã phòng để nghe nhau. Âm thanh gửi qua ntfy.sh công khai và lưu tạm vài giờ — ai biết mã đều nghe được, nên chỉ dùng trong trò chơi.</p>' +
+      '<div class="room-code"><input id="roomCode" value="' + esc(code) + '" maxlength="6" autocapitalize="characters" autocomplete="off" spellcheck="false" aria-label="Mã phòng"' + (on ? " readonly" : "") + ">" +
+      (on ? "" : '<button type="button" data-room="new">Mã mới</button>') + "</div>" +
+      (on ? '<p class="pick-note">Đang nghe phòng <b>' + esc(ROOM.code) + "</b>. Chép mã gửi cho người khác.</p>" : "") +
+      '<div class="room-actions">' +
+      '<button type="button" class="btn-gold" data-room="' + (on ? "off" : "on") + '">' + (on ? "Tắt phòng" : "Bật phòng thoại") + "</button>" +
+      (on ? '<button type="button" data-room="copy">Chép mã</button>' : "") +
+      "</div>" +
+      '<p class="pick-note">Phòng thoại chỉ chia sẻ âm thanh, chưa đồng bộ ván chơi giữa các máy. Trên iPhone, giữ trang mở để nghe tin mới.</p>';
+    openModal(html);
+    var input = $("roomCode");
+    if (!input) return;
+    input.addEventListener("input", function () {
+      var at = input.selectionStart;
+      input.value = roomCodeClean(input.value);
+      try { input.setSelectionRange(at, at); } catch (e) {}
+    });
+    var codeRow = $("modal").querySelector(".room-code");
+    if (codeRow) codeRow.addEventListener("click", function (e) {
+      if (e.target.closest("[data-room=new]")) {
+        input.value = roomNewCode();
+        input.focus();
+      }
+    });
+    var acts = $("modal").querySelector(".room-actions");
+    if (!acts) return;
+    acts.onclick = function (e) {
+      var b = e.target.closest("[data-room]");
+      if (!b) return;
+      var act = b.getAttribute("data-room");
+      if (act === "on") {
+        var code2 = roomCodeClean(input.value);
+        if (code2.length < 4) { toast("Mã phòng cần ít nhất 4 ký tự"); return; }
+        roomOn(code2);
+        closeModal();
+        openVoice();
+        toast("Đã bật phòng thoại " + code2);
+      } else if (act === "off") {
+        roomOff(false);
+        openRoomModal();
+      } else if (act === "copy") {
+        roomCopy(ROOM.code || roomCodeClean(input.value));
+      }
+    };
+  }
+
   function vnSender() {
     var p = VN.senderId ? playerById(VN.senderId) : null;
     return p || activePlayer() || state.players[0];
@@ -440,11 +772,14 @@
       return;
     }
     list.innerHTML = VN.notes.map(function (n) {
-      var p = playerById(n.playerId) || state.players[0];
-      var i = state.players.indexOf(p);
-      return '<div class="vn-bub" data-note="' + n.id + '" style="--c:' + COLORS[p.color] + '">' +
-        '<img class="vn-av" src="' + seatSrc(p, i) + '" alt="">' +
-        '<div class="vn-body"><span class="vn-name">' + esc(p.name) + "</span>" +
+      var p = n.remote ? null : (playerById(n.playerId) || state.players[0]);
+      var i = p ? state.players.indexOf(p) : -1;
+      var name = p ? p.name : (n.fromName || "Khách");
+      var color = p ? COLORS[p.color] : COLORS[(Number(n.fromColor) || 0) % COLORS.length];
+      var av = p ? seatSrc(p, i) : "assets/seats/" + (SEATS.indexOf(n.fromSeat) >= 0 ? n.fromSeat : SEATS[0]) + ".svg";
+      return '<div class="vn-bub" data-note="' + n.id + '" style="--c:' + color + '">' +
+        '<img class="vn-av" src="' + av + '" alt="">' +
+        '<div class="vn-body"><span class="vn-name">' + esc(name) + "</span>" +
         '<div class="vn-row">' +
         '<button type="button" class="vn-play" data-play="' + n.id + '" aria-label="Phát"><i class="vn-tri"></i></button>' +
         '<span class="vn-wave">' + vnBarsHtml(n) + "</span>" +
@@ -478,6 +813,34 @@
     vnPlayingUI();
   }
 
+  function vnPlayNote(n, auto) {
+    if (!n) return;
+    vnStopAudio();
+    var a = ROOM.audio || new Audio();
+    a.preload = "auto";
+    a.src = n.url;
+    VN.audio = a;
+    VN.playingId = n.id;
+    a.onplay = vnPlayingUI;
+    a.onpause = vnPlayingUI;
+    a.onended = function () {
+      vnProgress(n.id, 0);
+      VN.audio = null;
+      VN.playingId = null;
+      vnPlayingUI();
+    };
+    a.ontimeupdate = function () {
+      var d = a.duration || n.dur || 1;
+      vnProgress(n.id, Math.min(1, a.currentTime / d));
+    };
+    var p = a.play();
+    if (p && p.catch) p.catch(function () {
+      if (!auto) toast("Không phát được tin nhắn");
+      vnStopAudio();
+    });
+    vnPlayingUI();
+  }
+
   function vnToggle(id) {
     var n = null;
     VN.notes.forEach(function (x) { if (x.id === id) n = x; });
@@ -487,28 +850,7 @@
       vnPlayingUI();
       return;
     }
-    vnStopAudio();
-    var a = new Audio(n.url);
-    a.preload = "auto";
-    VN.audio = a;
-    VN.playingId = id;
-    a.onplay = vnPlayingUI;
-    a.onpause = vnPlayingUI;
-    a.onended = function () {
-      vnProgress(id, 0);
-      VN.audio = null;
-      VN.playingId = null;
-      vnPlayingUI();
-    };
-    a.ontimeupdate = function () {
-      var d = a.duration || n.dur || 1;
-      vnProgress(id, Math.min(1, a.currentTime / d));
-    };
-    a.play().catch(function () {
-      toast("Không phát được tin nhắn");
-      vnStopAudio();
-    });
-    vnPlayingUI();
+    vnPlayNote(n, false);
   }
 
   function vnLiveBars() {
@@ -633,14 +975,16 @@
       return;
     }
     var sender = vnSender();
-    VN.notes.push({
+    var note = {
       id: uid(),
       playerId: sender.id,
       url: URL.createObjectURL(blob),
       dur: Math.min(60, dur),
       wave: VN.wave.slice(0, 240),
       at: Date.now()
-    });
+    };
+    VN.notes.push(note);
+    if (ROOM.on) roomPublish(blob, note.dur, sender, note.wave);
     VN.chunks = [];
     VN.wave = [];
     vnRender();
@@ -650,8 +994,10 @@
     VN.open = true;
     $("vnPanel").hidden = false;
     VN.senderId = vnSender().id;
+    roomUnlockAudio();
     vnRenderFrom();
     vnRenderWhoRow();
+    vnRenderRoom();
     vnRender();
   }
 
@@ -691,6 +1037,7 @@
       VN.holding = true;
       VN.pointerY = e.clientY;
       vnPrimeAudio();
+      roomUnlockAudio();
       try { mic.setPointerCapture(e.pointerId); } catch (err) {}
       vnStart();
     });
@@ -711,6 +1058,11 @@
       if (VN.rec) vnStop(true);
     });
     mic.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+    var rb = $("vnRoomBtn");
+    if (rb) rb.onclick = function () {
+      if (ROOM.on) roomOff(false);
+      else openRoomModal();
+    };
   }
 
   function confetti() {
@@ -807,6 +1159,7 @@
       '<div class="menu-list">' +
       '<button type="button" data-act="join">Người mới tham gia</button>' +
       '<button type="button" data-act="voice-note">Tin nhắn thoại' + (VN.notes.length ? " · " + VN.notes.length : "") + "</button>" +
+      '<button type="button" data-act="room">Phòng thoại: ' + (ROOM.on ? "Bật · " + ROOM.code : "Tắt") + "</button>" +
       '<button type="button" data-act="bank">Đổi người làm cái</button>' +
       '<button type="button" data-act="borrow">Mượn xu</button>' +
       (owed ? '<button type="button" data-act="repay">Trả nợ cho ' + esc(p.name) + "</button>" : "") +
@@ -1681,6 +2034,7 @@
       var act = btn.getAttribute("data-act");
       if (act === "join") { closeModal(); openJoin(); }
       else if (act === "voice-note") { closeModal(); openVoice(); }
+      else if (act === "room") { closeModal(); openRoomModal(); }
       else if (act === "bank") { closeModal(); openPickBank(); }
       else if (act === "borrow") { closeModal(); openBorrow(); }
       else if (act === "repay") { closeModal(); repay(state.active); }
@@ -1882,6 +2236,7 @@
     var saved = load();
     state = saved || fresh();
     if (saved) state._usedForce = false;
+    ROOM.code = roomSavedCode();
     bindSetup();
     bindVoice();
     $("btnNew").onclick = function () {
@@ -1923,6 +2278,9 @@
     $("table").addEventListener("click", onTableClick);
     window.addEventListener("resize", function () { fitBoard(); placePiles(); syncRotate(); });
     window.addEventListener("orientationchange", function () { setTimeout(syncRotate, 200); });
+    document.addEventListener("visibilitychange", function () {
+      if (!document.hidden && ROOM.on) roomConnect();
+    });
     $("rotFull").onclick = function () { goFull(); };
     $("rotSkip").onclick = function () { rotSkipped = true; syncRotate(); };
     document.addEventListener("keydown", onKey);
@@ -1930,7 +2288,22 @@
     if (window.speechSynthesis) speechSynthesis.onvoiceschanged = function () {};
     bootHomeFacesAndTicket();
     syncRotate();
-    window.BC = { state: function () { return state; }, computePayout: computePayout, FACES: FACES };
+    vnRenderRoom();
+    window.BC = {
+      state: function () { return state; },
+      computePayout: computePayout,
+      FACES: FACES,
+      room: function () {
+        return {
+          on: ROOM.on, code: ROOM.code, status: ROOM.status, notes: VN.notes.length,
+          playingId: VN.playingId,
+          audio: ROOM.audio ? { paused: ROOM.audio.paused, t: ROOM.audio.currentTime, src: String(ROOM.audio.src).slice(0, 24) } : null
+        };
+      },
+      roomPublish: roomPublish,
+      roomOn: roomOn,
+      roomOff: roomOff
+    };
   }
 
   boot();

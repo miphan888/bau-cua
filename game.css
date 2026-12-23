@@ -1227,10 +1227,10 @@ body.grid .cell { outline: 2px dashed rgba(255, 40, 40, 0.85); }
   height: 44px;
   border-radius: 50%;
   z-index: 12;
-  background: rgba(251, 246, 236, 0.95);
-  color: var(--ink);
-  border: 1px solid rgba(176, 128, 48, 0.5);
-  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.25);
+  background: #fbf6ec;
+  color: #6e1518;
+  border: 2px solid rgba(110, 21, 24, 0.55);
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.3);
   font-size: 22px;
   line-height: 1;
 }
@@ -1259,7 +1259,7 @@ body.grid .cell { outline: 2px dashed rgba(255, 40, 40, 0.85); }
 }
 .dish-hit {
   position: absolute;
-  inset: 4%;
+  inset: 11%;
   border-radius: 50%;
   z-index: 11;
   background: transparent;

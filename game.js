@@ -1755,7 +1755,7 @@
   }
 
   function onKey(e) {
-    if (e.target.matches("input")) {
+    if (e.target && e.target.matches && e.target.matches("input")) {
       if (e.key === "Enter" && $("renameGo")) $("renameGo").click();
       return;
     }

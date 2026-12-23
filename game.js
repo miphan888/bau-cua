@@ -626,6 +626,18 @@
     }
     return spots;
   }
+  function layoutFits(L) {
+    if (!L || L.length < 3) return false;
+    var m = 1e9;
+    for (var i = 0; i < 3; i++) {
+      for (var j = i + 1; j < 3; j++) {
+        if (L[i].x == null || L[j].x == null) return false;
+        m = Math.min(m, Math.hypot(L[i].x - L[j].x, L[i].y - L[j].y));
+      }
+    }
+    return m >= 38;
+  }
+
   function renderDice() {
     var box = $("dice");
     if (!box) return;
@@ -1327,10 +1339,11 @@
       state = load() || fresh();
       state._payout = false;
       state._showOld = null;
+      if (!layoutFits(state.layout)) state.layout = scatter();
       show("table");
       fitBoard();
       if (!state.dice || !state.dice.length || !state.layout || state.layout.length < 3) beginRound(true);
-      else paintTable();
+      else { paintTable(); save(); }
     };
     $("table").addEventListener("click", onTableClick);
     window.addEventListener("resize", function () { fitBoard(); placePiles(); });

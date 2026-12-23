@@ -1418,9 +1418,12 @@
     el.hidden = !want;
   }
   function showInstall() {
+    var rot = $("rotate");
+    if (rot) rot.hidden = true;
     openModal(
       '<button class="close" type="button" data-close>×</button><h3>Chơi hết màn hình</h3>' +
-      "<ol><li>Bấm nút Chia sẻ của Safari hoặc Chrome.</li><li>Chọn Thêm vào Màn hình chính.</li><li>Mở biểu tượng Bầu Cua. Thanh trình duyệt sẽ mất.</li></ol>"
+      "<ol><li>Bấm nút Chia sẻ của Safari hoặc Chrome.</li><li>Chọn Thêm vào Màn hình chính.</li><li>Mở biểu tượng Bầu Cua. Thanh trình duyệt sẽ mất.</li></ol>" +
+      "<p>Trên Android, bấm Toàn màn hình sẽ tự xoay ngang. Trên iPhone/iPad, mở từ biểu tượng ngoài Màn hình chính để vào thẳng toàn màn hình.</p>"
     );
   }
 

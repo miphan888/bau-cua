@@ -421,16 +421,16 @@
   }
 
   function paintHome() {
-    var box = $("homeFaces");
-    if (!box.childElementCount) {
-      box.innerHTML = FACES.map(function (f) {
-        return '<img src="' + f.face + '" alt="' + f.name + '">';
-      }).join("");
-    }
     var saved = load();
     var resume = $("btnResume");
+    if (!resume) return;
     resume.hidden = !saved;
-    if (saved) resume.textContent = "Chơi tiếp · ván " + (saved.round || 1);
+    if (saved) resume.textContent = "Chơi tiếp";
+    var fresh = $("btnNew");
+    if (fresh) {
+      fresh.classList.toggle("btn-gold", !saved);
+      fresh.classList.toggle("btn-cream", !!saved);
+    }
   }
 
   function paintSetup() {

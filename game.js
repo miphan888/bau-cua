@@ -603,10 +603,10 @@
   function paintTray() {}
 
   function scatter() {
-    var size = 18;
-    var x0 = 33, x1 = 67;
-    var y0 = 37, y1 = 63;
-    var min = 23.4;
+    var size = 36;
+    var x0 = 30, x1 = 70;
+    var y0 = 30, y1 = 64;
+    var min = 39;
     var spots = [];
     var guard = 0;
     while (spots.length < 3 && guard < 600) {
@@ -614,15 +614,15 @@
       var x = x0 + Math.random() * (x1 - x0);
       var y = y0 + Math.random() * (y1 - y0);
       var ok = spots.every(function (s) { return Math.hypot(s.x - x, s.y - y) >= min; });
-      if (ok) spots.push({ x: x, y: y, rot: Math.round(Math.random() * 54 - 27) });
+      if (ok) spots.push({ x: x, y: y, rot: Math.round(Math.random() * 36 - 18) });
     }
     if (spots.length < 3) {
       spots = [
-        { x: 32, y: 54, rot: -14 },
-        { x: 50, y: 38, rot: 5 },
-        { x: 68, y: 54, rot: 13 }
+        { x: 30, y: 64, rot: -14 },
+        { x: 50, y: 30, rot: 5 },
+        { x: 70, y: 64, rot: 13 }
       ];
-      spots.forEach(function (s) { s.rot = Math.round(Math.random() * 44 - 22); });
+      spots.forEach(function (s) { s.rot = Math.round(Math.random() * 36 - 18); });
     }
     return spots;
   }
@@ -633,7 +633,7 @@
       box.innerHTML = "";
       return;
     }
-    var size = 18;
+    var size = 36;
     box.innerHTML = state.dice.map(function (id, i) {
       var s = state.layout[i];
       var f = faceOf(id);

@@ -1251,28 +1251,6 @@ body.grid .cell { outline: 2px dashed rgba(255, 40, 40, 0.85); }
   line-height: 1;
 }
 
-/* The hand that invites the open */
-.hand {
-  position: absolute;
-  left: 50%;
-  bottom: 72%;
-  width: 17%;
-  z-index: 9;
-  opacity: 0;
-  pointer-events: none;
-  transform: translateX(-50%);
-  filter: drop-shadow(0 6px 8px rgba(0, 0, 0, 0.3));
-  transition: opacity 0.3s ease;
-}
-.hand img { width: 100%; display: block; }
-#table.can-open .hand {
-  opacity: 1;
-  animation: handTap 2s ease-in-out infinite;
-}
-@keyframes handTap {
-  0%, 100% { transform: translate(-50%, 0) rotate(-4deg); }
-  50% { transform: translate(-50%, 13px) rotate(2deg); }
-}
 .dish-hit {
   position: absolute;
   inset: 11%;
@@ -1281,7 +1259,7 @@ body.grid .cell { outline: 2px dashed rgba(255, 40, 40, 0.85); }
   background: transparent;
   border: 0;
   pointer-events: none;
-  cursor: url("assets/hand.svg") 12 4, pointer;
+  cursor: pointer;
 }
 #table.can-open .dish-hit { pointer-events: auto; }
 

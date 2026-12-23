@@ -511,7 +511,8 @@
         var x = (Math.random() * 3 - 1.5).toFixed(1);
         var r = (Math.random() * 7 - 3.5).toFixed(1);
         var last = pop && left === 0 && i === n - 1;
-        html += '<i class="usd' + (last ? " in" : "") + '" style="--x:' + x + 'px;--r:' + r + 'deg"></i>';
+        var z = 20 - i;
+        html += '<i class="usd' + (last ? " in" : "") + '" style="--x:' + x + 'px;--r:' + r + 'deg;z-index:' + z + '"></i>';
       }
       html += "</span>";
     }

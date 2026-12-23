@@ -15,6 +15,7 @@
   ];
   var BOARD = ["nai", "bau", "ga", "ca", "cua", "tom"];
   var COLORS = ["#E23D3D", "#2B6FE8", "#1E9B4A", "#F08A14", "#8A4AD6", "#D63D86"];
+  var SEATS = ["lotus", "fan", "lantern", "knot", "drum", "star"];
   var CHIPS = [1, 5, 10, 20, 50];
   var STARTS = [100, 200, 500];
   var KEY = "baucua-family-v1";
@@ -38,14 +39,21 @@
   function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
   function $(id) { return document.getElementById(id); }
 
+  function seatOf(p, i) {
+    if (p && SEATS.indexOf(p.seat) >= 0) return p.seat;
+    var n = p && p.color != null ? p.color : (i || 0);
+    return SEATS[n % SEATS.length];
+  }
+  function seatSrc(p, i) {
+    return "assets/seats/" + seatOf(p, i) + ".svg";
+  }
   function blankPlayer(i) {
     var names = ["Bố", "Con 1", "Con 2", "Mẹ", "Con 3", "Con 4"];
-    var faces = ["bau", "nai", "ga", "tom", "cua", "ca"];
     return {
       id: uid(),
       name: names[i] || "Người " + (i + 1),
       color: i % COLORS.length,
-      face: faces[i % faces.length],
+      seat: SEATS[i % SEATS.length],
       coins: 200
     };
   }
@@ -80,6 +88,7 @@
       if (!raw) return null;
       var data = JSON.parse(raw);
       if (!data || !data.players || !data.players.length) return null;
+      data.players.forEach(function (p, i) { p.seat = seatOf(p, i); });
       return data;
     } catch (e) {
       return null;
@@ -424,7 +433,7 @@
     var rows = state.players.map(function (p, i) {
       return (
         '<div class="prow">' +
-        '<button type="button" data-face="' + i + '" title="Đổi linh vật"><img src="' + faceOf(p.face).face + '" alt=""></button>' +
+        '<button type="button" data-seat="' + i + '" title="Đổi biểu tượng"><img src="' + seatSrc(p, i) + '" alt=""></button>' +
         '<input data-name="' + p.id + '" value="' + esc(p.name) + '" maxlength="14" autocomplete="off">' +
         '<button type="button" class="swatch" data-color="' + i + '" style="background:' + COLORS[p.color] + '" title="Đổi màu"></button>' +
         (state.players.length > 1 ? '<button type="button" class="icon-btn" data-del="' + i + '" aria-label="Xóa">×</button>' : "") +
@@ -436,7 +445,7 @@
     }).join("");
     $("setupCard").innerHTML =
       "<h2>Ai cùng chơi?</h2>" +
-      '<p class="setup-lead">Chạm vào tên để sửa. Mỗi người một màu.</p>' +
+      '<p class="setup-lead">Chạm biểu tượng để đổi. Mỗi người một màu.</p>' +
       '<div class="plist">' + rows + "</div>" +
       (state.players.length < 6 ? '<button type="button" class="add-p" id="addP">+ Thêm người</button>' : "") +
       '<div class="label">Xu bắt đầu</div><div class="choices">' + coins + "</div>" +
@@ -501,7 +510,7 @@
       var gift = p.coins < 10 ? '<button type="button" class="gift" data-gift="' + i + '">+50</button>' : "";
       return (
         '<div class="player' + (i === state.active ? " on" : "") + (isBankerIndex(i) ? " banker" : "") + '" data-who="' + i + '" role="button" tabindex="0">' +
-        '<img class="av" src="' + faceOf(p.face).face + '" alt="" style="--c:' + COLORS[p.color] + '">' +
+        '<img class="av" src="' + seatSrc(p, i) + '" alt="" style="--c:' + COLORS[p.color] + '">' +
         '<span class="who"><span class="nm">' + esc(p.name) + tags + '</span>' +
         '<span class="coins">' + p.coins + " xu</span>" + gift + "</span></div>"
       );
@@ -532,6 +541,7 @@
     var stage = $("stage");
     stage.classList.remove("shake", "lift", "open");
     if (state.phase === "reveal") stage.classList.add("open");
+    $("table").classList.toggle("ceremony", state.phase === "reveal" || animating);
     var dice = $("dice");
     if (state.phase === "reveal" && state.dice.length) {
       dice.innerHTML = state.dice.map(function (id) {
@@ -557,8 +567,7 @@
     } else {
       var stakes = totalStakes();
       act.disabled = stakes <= 0;
-      var who = banker();
-      act.innerHTML = "Lắc" + (who ? "<small>" + esc(who.name) + " lắc</small>" : "<small>Mở chén</small>");
+      act.textContent = "Lắc";
     }
   }
 
@@ -869,10 +878,10 @@
         paintSetup();
         return;
       }
-      if (t.hasAttribute("data-face")) {
-        var j = Number(t.getAttribute("data-face"));
-        var cur = FACES.findIndex(function (f) { return f.id === state.players[j].face; });
-        state.players[j].face = FACES[(cur + 1) % FACES.length].id;
+      if (t.hasAttribute("data-seat")) {
+        var j = Number(t.getAttribute("data-seat"));
+        var cur = SEATS.indexOf(seatOf(state.players[j], j));
+        state.players[j].seat = SEATS[(cur + 1) % SEATS.length];
         paintSetup();
         return;
       }
@@ -1014,7 +1023,7 @@
       '<button type="button" class="btn-gold" id="yesNew">Chơi lại</button></div>'
     );
     $("yesNew").onclick = function () {
-      var keep = state.players.map(function (p) { return { name: p.name, color: p.color, face: p.face }; });
+      var keep = state.players.map(function (p, i) { return { name: p.name, color: p.color, seat: seatOf(p, i) }; });
       var sound = state.sound;
       var speak = state.speak;
       var mode = state.mode;
@@ -1024,7 +1033,7 @@
         var p = blankPlayer(i);
         p.name = k.name;
         p.color = k.color;
-        p.face = k.face;
+        p.seat = k.seat;
         p.coins = start;
         return p;
       });

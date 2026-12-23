@@ -406,9 +406,24 @@
     game: false, host: false, active: false, me: null, peers: {}, requests: [],
     probePeer: null, probeConn: null, available: false, pending: false,
     retry: null, stateTimer: null, stopping: false, claiming: false, autoPrompted: false,
-    netToastAt: 0
+    netToastAt: 0, hostId: null, transport: "mqtt", pendingTimer: null, pendingToken: null
   };
-  var GAME_VERSION = "50";
+  var GAME_VERSION = "51";
+  var MQ_BROKER = "wss://broker.emqx.io:8084/mqtt";
+  var MQ_BASE = "baucua/v2/live";
+  var MQ_TOPICS = {
+    host: MQ_BASE + "/host",
+    join: MQ_BASE + "/join",
+    state: MQ_BASE + "/state",
+    act: MQ_BASE + "/act",
+    will: MQ_BASE + "/will"
+  };
+  var MQ = {
+    client: null, id: "", connecting: false, connected: false,
+    role: "none", hostId: "", hostAt: 0, hostLive: false,
+    hostTimer: null, checkTimer: null, pendingHost: false, netToastAt: 0
+  };
+  function mqttTopicTo(gid) { return MQ_BASE + "/to/" + gid; }
   var PEER_CFG = {
     iceServers: [
       { urls: "stun:stun.l.google.com:19302" },
@@ -1013,14 +1028,250 @@
     delete copy._payout;
     delete copy._showOld;
     delete copy._usedForce;
+    if (ONLINE.host) copy._hostId = MQ.id;
     return copy;
   }
 
-  function onlineConnFor(peer) {
-    for (var i = 0; i < ROOM.conns.length; i++) {
-      if (ROOM.conns[i].peer === peer) return ROOM.conns[i];
+  function mqttPublish(topic, obj, opts) {
+    if (!MQ.client || !MQ.connected) return false;
+    try {
+      MQ.client.publish(topic, JSON.stringify(obj), opts || { qos: 0 });
+      return true;
+    } catch (e) { return false; }
+  }
+
+  function mqttPublishHost() {
+    mqttPublish(MQ_TOPICS.host, { t: "host", id: MQ.id, live: true, at: Date.now() }, { qos: 0, retain: true });
+  }
+
+  function mqttPublishHostGone() {
+    mqttPublish(MQ_TOPICS.host, { t: "host", id: MQ.id, live: false, at: Date.now() }, { qos: 0, retain: true });
+  }
+
+  function mqttHostLive() {
+    return !!(MQ.hostId && MQ.hostLive && Date.now() - MQ.hostAt < 15000);
+  }
+
+  function mqttStartHeartbeat() {
+    clearInterval(MQ.hostTimer);
+    MQ.hostTimer = setInterval(function () {
+      if (ONLINE.host && MQ.connected) mqttPublishHost();
+    }, 4000);
+  }
+
+  function mqttHostCheck() {
+    if (!MQ.connected) return;
+    if (ONLINE.host) return;
+    if (MQ.hostLive && Date.now() - MQ.hostAt > 15000) {
+      MQ.hostLive = false;
+      ONLINE.available = false;
+      if (ONLINE.active) onlineGuestQuit("Chủ game đã rời");
+      else if (ONLINE.pending) {
+        ONLINE.pending = false;
+        clearTimeout(ONLINE.pendingTimer);
+        ONLINE.pendingToken = null;
+        toast("Chủ game không phản hồi");
+      }
+      paintHome();
     }
-    return null;
+  }
+
+  function mqttErrorToast(text) {
+    if (!MQ.netToastAt || Date.now() - MQ.netToastAt > 15000) {
+      MQ.netToastAt = Date.now();
+      toast(text);
+    }
+  }
+
+  function mqttStart() {
+    if (MQ.client || !window.mqtt) return;
+    MQ.id = "bc" + Math.random().toString(16).slice(2, 10);
+    MQ.connecting = true;
+    MQ.client = window.mqtt.connect(MQ_BROKER, {
+      clientId: MQ.id,
+      clean: true,
+      keepalive: 30,
+      connectTimeout: 9000,
+      reconnectPeriod: 4000,
+      will: {
+        topic: MQ_TOPICS.host,
+        payload: JSON.stringify({ t: "host", id: MQ.id, live: false, at: 0, role: "guest" }),
+        qos: 0,
+        retain: true
+      }
+    });
+    MQ.client.on("connect", mqttOnConnect);
+    MQ.client.on("message", mqttOnMessage);
+    MQ.client.on("error", function () {
+      MQ.connected = false;
+      mqttErrorToast("Không kết nối được máy chủ game — kiểm tra mạng");
+    });
+    MQ.client.on("close", function () {
+      MQ.connected = false;
+      paintHome();
+    });
+    MQ.client.on("offline", function () {
+      MQ.connected = false;
+      paintHome();
+    });
+    MQ.client.on("reconnect", function () { MQ.connecting = true; });
+    if (!MQ.checkTimer) MQ.checkTimer = setInterval(mqttHostCheck, 4000);
+  }
+
+  function mqttOnConnect() {
+    MQ.connected = true;
+    MQ.connecting = false;
+    try {
+      MQ.client.subscribe([MQ_TOPICS.host, MQ_TOPICS.state, MQ_TOPICS.join, MQ_TOPICS.act, MQ_TOPICS.will, mqttTopicTo(MQ.id)]);
+    } catch (e) {}
+    if (ONLINE.host) {
+      MQ.role = "host";
+      MQ.hostId = MQ.id;
+      MQ.hostLive = true;
+      MQ.hostAt = Date.now();
+      mqttPublishHost();
+      mqttStartHeartbeat();
+      if (ONLINE.peers && Object.keys(ONLINE.peers).length) save();
+    } else if (ONLINE.claiming || MQ.pendingHost) {
+      MQ.pendingHost = false;
+      setTimeout(mqttHostClaim, 260);
+    } else if (ONLINE.active) {
+      MQ.role = "guest";
+      mqttGuestRejoin();
+    }
+    paintHome();
+  }
+
+  function mqttOnMessage(topic, payload) {
+    var msg;
+    try { msg = JSON.parse(payload.toString()); } catch (e) { return; }
+    if (!msg) return;
+    if (topic === MQ_TOPICS.host) mqttOnHost(msg);
+    else if (topic === MQ_TOPICS.join) mqttOnJoin(msg);
+    else if (topic === MQ_TOPICS.act) mqttOnAct(msg);
+    else if (topic === MQ_TOPICS.state) mqttOnState(msg);
+    else if (topic === MQ_TOPICS.will) mqttOnWill(msg);
+    else if (topic === mqttTopicTo(MQ.id)) mqttOnTo(msg);
+  }
+
+  function mqttOnHost(msg) {
+    if (!msg || msg.t !== "host" || !msg.id) return;
+    if (msg.id === MQ.id) {
+      MQ.hostId = MQ.id;
+      MQ.hostAt = Date.now();
+      MQ.hostLive = !!msg.live;
+      return;
+    }
+    if (msg.live) {
+      if (ONLINE.host && msg.id < MQ.id) {
+        toast("Đã có chủ game khác");
+        onlineHostStop();
+        return;
+      }
+      if (ONLINE.claiming && msg.id < MQ.id) {
+        ONLINE.claiming = false;
+        ONLINE.game = false;
+        onlineHostBusy();
+        return;
+      }
+      if (ONLINE.host) return;
+      var changed = MQ.hostId !== msg.id;
+      MQ.hostId = msg.id;
+      MQ.hostAt = Date.now();
+      MQ.hostLive = true;
+      if (ONLINE.active && changed) {
+        onlineGuestQuit("Chủ game đã thay đổi");
+        return;
+      }
+      if (!ONLINE.active && !ONLINE.pending) {
+        ONLINE.available = true;
+        paintHome();
+        if (!ONLINE.autoPrompted && screenOn("home") && !modalVisible()) {
+          ONLINE.autoPrompted = true;
+          setTimeout(function () {
+            if (ONLINE.available && !ONLINE.active && !ONLINE.pending && screenOn("home") && !modalVisible()) openOnlineJoin();
+          }, 450);
+        }
+      }
+    } else {
+      if (ONLINE.host && msg.role === "guest" && ONLINE.peers[msg.id]) {
+        onlineDropPeer(msg.id);
+        return;
+      }
+      if (msg.id === MQ.hostId) {
+        MQ.hostLive = false;
+        MQ.hostAt = 0;
+        ONLINE.available = false;
+        if (ONLINE.active) onlineGuestQuit("Chủ game đã rời");
+        else if (ONLINE.pending) {
+          ONLINE.pending = false;
+          clearTimeout(ONLINE.pendingTimer);
+          ONLINE.pendingToken = null;
+          toast("Chủ game đã rời");
+        }
+        paintHome();
+      }
+    }
+  }
+
+  function mqttOnJoin(msg) {
+    if (!ONLINE.host || !msg || !msg.guestId) return;
+    onlineJoinRequest(msg.guestId, msg.name);
+  }
+
+  function mqttOnAct(msg) {
+    if (!ONLINE.host || !msg) return;
+    if (msg.t === "gbet") onlineApplyBet(msg.guestId, msg.face);
+    else if (msg.t === "gtake") onlineApplyTake(msg.guestId, msg.face);
+    else if (msg.t === "leave") onlineDropPeer(msg.guestId);
+  }
+
+  function mqttOnState(msg) {
+    if (ONLINE.host || !ONLINE.active) return;
+    if (!msg || msg.t !== "gstate" || !msg.state) return;
+    if (ONLINE.hostId && msg.state._hostId && msg.state._hostId !== ONLINE.hostId) return;
+    onlineApplyHostState(msg.state);
+  }
+
+  function mqttOnTo(msg) {
+    if (ONLINE.host || !msg) return;
+    if (msg.t === "welcome" || msg.t === "deny") onlineGuestMessage(msg);
+  }
+
+  function mqttOnWill(msg) {
+    if (!ONLINE.host || !msg || !msg.id) return;
+    if (ONLINE.peers[msg.id]) onlineDropPeer(msg.id);
+  }
+
+  function mqttGuestRejoin() {
+    if (!MQ.connected || !ONLINE.active || ONLINE.host) return;
+    var me = playerById(ONLINE.me);
+    mqttPublish(MQ_TOPICS.join, { t: "join", name: me ? me.name : "", guestId: MQ.id });
+  }
+
+  function mqttHostClaim() {
+    if (!ONLINE.claiming || ONLINE.host) return;
+    if (mqttHostLive() && MQ.hostId !== MQ.id) {
+      ONLINE.claiming = false;
+      ONLINE.game = false;
+      MQ.role = "none";
+      onlineHostBusy();
+      return;
+    }
+    mqttPublishHost();
+    ONLINE.host = true;
+    ONLINE.game = true;
+    ONLINE.claiming = false;
+    ONLINE.hostId = MQ.id;
+    MQ.role = "host";
+    MQ.hostId = MQ.id;
+    MQ.hostLive = true;
+    MQ.hostAt = Date.now();
+    mqttStartHeartbeat();
+    toast("Đã bật online · máy khác mở game để tham gia");
+    updateCallBtn();
+    vnRenderRoom();
+    save();
   }
 
   function onlineScheduleState() {
@@ -1029,33 +1280,22 @@
   }
 
   function onlineBroadcast() {
-    if (!ONLINE.host || !ROOM.on) return;
+    if (!ONLINE.host || !MQ.connected) return;
     var copy = onlineStateCopy();
     if (!copy) return;
-    Object.keys(ONLINE.peers).forEach(function (peer) {
-      var conn = onlineConnFor(peer);
-      if (!conn || !conn.open) return;
-      try { conn.send({ t: "gstate", state: copy }); } catch (e) {}
-    });
+    mqttPublish(MQ_TOPICS.state, { t: "gstate", state: copy });
   }
 
   function onlineHostStart() {
     if (ONLINE.active || ONLINE.host || ONLINE.claiming) return;
-    if (!window.Peer) return;
-    onlineProbeClose();
-    if (state && state.players) {
-      state.players.forEach(function (p) { if (p.guest) p.online = false; });
-    }
     ONLINE.game = true;
-    ONLINE.host = false;
     ONLINE.claiming = true;
-    ROOM.claimOnly = true;
+    MQ.pendingHost = true;
     toast("Đang bật online…");
-    var ok = roomOn(LIVE_CODE);
-    if (!ok) {
-      ONLINE.game = false;
-      ONLINE.claiming = false;
-      ROOM.claimOnly = false;
+    mqttStart();
+    if (MQ.connected) {
+      MQ.pendingHost = false;
+      setTimeout(mqttHostClaim, 260);
     }
     updateCallBtn();
   }
@@ -1064,14 +1304,10 @@
     ONLINE.claiming = false;
     ONLINE.host = false;
     ONLINE.game = false;
-    ROOM.claimOnly = false;
-    ONLINE.stopping = true;
-    roomOff(true);
-    ROOM.code = "";
-    ONLINE.stopping = false;
-    if (state && state.voiceRoom) state.voiceRoom.code = "";
-    save();
+    MQ.role = "none";
+    MQ.pendingHost = false;
     updateCallBtn();
+    vnRenderRoom();
     openModal(
       '<button class="close" type="button" data-close aria-label="Đóng">×</button>' +
       "<h3>Đang có game khác mở</h3>" +
@@ -1083,23 +1319,31 @@
     $("joinOther").onclick = function () {
       closeModal();
       onlineProbe();
-      setTimeout(function () { if (ONLINE.available) openOnlineJoin(); else toast("Chưa thấy game — thử lại sau"); }, 1900);
+      setTimeout(function () {
+        if (MQ.hostLive) openOnlineJoin();
+        else toast("Chưa thấy game — thử lại sau");
+      }, 700);
     };
   }
 
   function onlineHostStop(reason) {
     if (!ONLINE.host && !ONLINE.game && !ONLINE.claiming) return;
+    mqttPublishHostGone();
+    clearInterval(MQ.hostTimer);
+    MQ.hostTimer = null;
     ONLINE.stopping = true;
     ONLINE.host = false;
     ONLINE.game = false;
     ONLINE.claiming = false;
-    ROOM.claimOnly = false;
+    ONLINE.hostId = null;
     ONLINE.peers = {};
     ONLINE.requests = [];
+    MQ.role = "none";
+    MQ.pendingHost = false;
+    MQ.hostLive = false;
+    MQ.hostId = "";
+    MQ.hostAt = 0;
     hideJoinBar();
-    roomOff(true);
-    ROOM.code = "";
-    ONLINE.stopping = false;
     if (state && state.players) {
       state.players.forEach(function (p) { if (p.guest) p.online = false; });
     }
@@ -1107,95 +1351,27 @@
     save();
     updateCallBtn();
     vnRenderRoom();
+    ONLINE.stopping = false;
     if (reason) toast(reason);
+    onlineProbe();
   }
 
   function onlineProbeClose() {
-    clearTimeout(ONLINE.retry);
-    ONLINE.retry = null;
-    ONLINE.pending = false;
-    if (ONLINE.probeConn) { try { ONLINE.probeConn.close(); } catch (e) {} }
-    if (ONLINE.probePeer) { try { ONLINE.probePeer.destroy(); } catch (e) {} }
-    ONLINE.probeConn = null;
-    ONLINE.probePeer = null;
     ONLINE.available = false;
     paintHome();
   }
 
   function onlineProbeRetry() {
-    if (ONLINE.active || ONLINE.host || ONLINE.claiming || ONLINE.pending) return;
-    clearTimeout(ONLINE.retry);
-    ONLINE.retry = setTimeout(function () {
-      if (!ONLINE.active && !ONLINE.host && !ONLINE.claiming && !ONLINE.pending) onlineProbe();
-    }, 15000);
-  }
-
-  function modalVisible() {
-    var m = $("modal");
-    return !!m && getComputedStyle(m).display !== "none";
+    if (!MQ.client) mqttStart();
   }
 
   function onlineProbe() {
-    if (ONLINE.active || ONLINE.host || ONLINE.claiming || ONLINE.pending) return;
-    if (!window.Peer) return;
-    onlineProbeClose();
-    var p;
-    try { p = new Peer(undefined, { debug: 0, config: PEER_CFG }); } catch (e) { return; }
-    ONLINE.probePeer = p;
-    p.on("open", function () {
-      if (ONLINE.probePeer !== p) return;
-      var conn;
-      try { conn = p.connect(onlineLiveHostId(), { reliable: true, serialization: "binary" }); } catch (e) { onlineProbeRetry(); return; }
-      if (!conn) { onlineProbeRetry(); return; }
-      ONLINE.probeConn = conn;
-      conn.on("open", function () {
-        if (ONLINE.probeConn !== conn) return;
-        ONLINE.available = true;
-        clearTimeout(ONLINE.retry);
-        ONLINE.retry = null;
-        paintHome();
-        if (!ONLINE.autoPrompted && !ONLINE.active && !ONLINE.pending && screenOn("home") && !modalVisible()) {
-          ONLINE.autoPrompted = true;
-          setTimeout(function () {
-            if (ONLINE.available && !ONLINE.active && !ONLINE.pending && screenOn("home") && !modalVisible()) openOnlineJoin();
-          }, 450);
-        }
-      });
-      conn.on("data", function (data) { roomHandle(data, null); });
-      conn.on("close", function () {
-        if (ONLINE.active && ROOM.conn === conn) { onlineGuestQuit("Chủ game đã rời"); return; }
-        if (ONLINE.probeConn !== conn) return;
-        ONLINE.probeConn = null;
-        ONLINE.available = false;
-        paintHome();
-        if (!ONLINE.active && !ONLINE.pending) onlineProbeRetry();
-      });
-      conn.on("error", function () {});
-    });
-    p.on("error", function (err) {
-      if (ONLINE.active && ROOM.peer === p) { onlineGuestQuit("Mất kết nối game"); return; }
-      if (ONLINE.probePeer !== p) return;
-      if (err && err.type === "peer-unavailable") {
-        ONLINE.available = false;
-        try { p.destroy(); } catch (e) {}
-        if (ONLINE.probePeer === p) ONLINE.probePeer = null;
-        if (ONLINE.probeConn) { try { ONLINE.probeConn.close(); } catch (e) {} ONLINE.probeConn = null; }
-        paintHome();
-        onlineProbeRetry();
-      } else if (err && !ONLINE.active) {
-        if (!ONLINE.netToastAt || Date.now() - ONLINE.netToastAt > 15000) {
-          ONLINE.netToastAt = Date.now();
-          toast("Không kết nối được dịch vụ game — kiểm tra mạng");
-        }
-      }
-    });
-    p.on("disconnected", function () {
-      if (ONLINE.probePeer !== p && ROOM.peer !== p) return;
-      try { p.reconnect(); } catch (e) {}
-    });
+    if (ONLINE.active || ONLINE.host || ONLINE.claiming) return;
+    mqttStart();
+    if (!MQ.connected) return;
+    ONLINE.available = mqttHostLive() && MQ.hostId !== MQ.id;
+    paintHome();
   }
-
-  function onlineLiveHostId() { return "baucuaV1" + LIVE_CODE + "HOST"; }
 
   function saveGuestName(name) {
     try { localStorage.setItem(GUEST_KEY, name); } catch (e) {}
@@ -1203,8 +1379,13 @@
 
   function openOnlineJoin() {
     if (ONLINE.active) return;
-    if (!ONLINE.available || !ONLINE.probeConn || !ONLINE.probeConn.open) {
-      toast("Chưa thấy game đang mở · nhờ chủ game kiểm tra ⋯ → Chơi online");
+    if (!MQ.connected) {
+      toast("Đang kết nối máy chủ game…");
+      mqttStart();
+      return;
+    }
+    if (!MQ.hostLive) {
+      toast("Chưa thấy game đang mở · nhờ máy chủ mở game trước");
       onlineProbe();
       return;
     }
@@ -1213,7 +1394,7 @@
     openModal(
       '<button class="close" type="button" data-close aria-label="Đóng">×</button>' +
       "<h3>Tham gia game đang mở</h3>" +
-      "<p>Nhập tên của bạn. Chủ game sẽ thấy tên và đồng ý cho vào.</p>" +
+      "<p>Nhập tên của bạn để vào bàn. Không cần mã phòng.</p>" +
       '<input class="rename" id="guestName" maxlength="14" value="' + esc(last) + '" placeholder="Tên của bạn" autocomplete="off">' +
       '<div class="setup-actions"><button type="button" class="btn-cream" data-close>Hủy</button>' +
       '<button type="button" class="btn-gold" id="guestGo">Tham gia</button></div>'
@@ -1233,16 +1414,24 @@
   }
 
   function onlineGuestJoin(name) {
-    if (!ONLINE.probeConn || !ONLINE.probeConn.open) { toast("Chưa kết nối được game"); onlineProbe(); return; }
+    if (!MQ.connected) { toast("Đang kết nối máy chủ game…"); mqttStart(); return; }
+    if (!MQ.hostLive) { toast("Chưa thấy game đang mở"); onlineProbe(); return; }
     ONLINE.pending = true;
     saveGuestName(name);
-    try { ONLINE.probeConn.send({ t: "join", name: name }); } catch (e) {
+    var token = MQ.id + ":" + Date.now();
+    ONLINE.pendingToken = token;
+    clearTimeout(ONLINE.pendingTimer);
+    ONLINE.pendingTimer = setTimeout(function () {
+      if (!ONLINE.pending || ONLINE.pendingToken !== token) return;
       ONLINE.pending = false;
-      toast("Không gửi được yêu cầu");
-      return;
-    }
+      ONLINE.pendingToken = null;
+      ONLINE.available = mqttHostLive();
+      toast("Chủ game không phản hồi · thử lại");
+      paintHome();
+    }, 8000);
+    mqttPublish(MQ_TOPICS.join, { t: "join", name: name, guestId: MQ.id });
     paintHome();
-    toast("Đang chờ chủ game đồng ý…");
+    toast("Đang vào game…");
   }
 
   function onlineApplyHostState(s) {
@@ -1265,25 +1454,16 @@
     if (!data || !data.t) return;
     if (data.t === "welcome") {
       ONLINE.pending = false;
+      clearTimeout(ONLINE.pendingTimer);
+      ONLINE.pendingToken = null;
       ONLINE.active = true;
       ONLINE.host = false;
       ONLINE.game = true;
       ONLINE.autoPrompted = true;
       ONLINE.me = data.playerId;
+      ONLINE.hostId = (data.state && data.state._hostId) || MQ.hostId;
       ONLINE.available = false;
-      clearTimeout(ONLINE.retry);
-      ONLINE.retry = null;
-      ROOM.peer = ONLINE.probePeer;
-      ROOM.conn = ONLINE.probeConn;
-      ROOM.conns = ONLINE.probeConn ? [ONLINE.probeConn] : [];
-      ROOM.code = LIVE_CODE;
-      ROOM.on = true;
-      ROOM.host = false;
-      ROOM.status = "on";
-      ROOM.clientId = uid();
-      ROOM.seen = {};
-      ONLINE.probePeer = null;
-      ONLINE.probeConn = null;
+      MQ.role = "guest";
       document.body.classList.add("guest-mode");
       onlineApplyHostState(data.state);
       show("table");
@@ -1298,25 +1478,21 @@
     }
     if (data.t === "deny") {
       ONLINE.pending = false;
+      clearTimeout(ONLINE.pendingTimer);
+      ONLINE.pendingToken = null;
+      ONLINE.active = false;
+      ONLINE.game = false;
+      MQ.role = "none";
       toast(data.reason || "Chủ game từ chối");
-      if (ROOM.conn) { try { ROOM.conn.close(); } catch (e) {} }
-      if (ONLINE.probeConn) { try { ONLINE.probeConn.close(); } catch (e) {} }
-      if (ONLINE.probePeer) { try { ONLINE.probePeer.destroy(); } catch (e) {} }
-      ONLINE.probePeer = null;
-      ONLINE.probeConn = null;
-      ROOM.conn = null;
-      ROOM.conns = [];
-      ROOM.on = false;
-      ROOM.status = "off";
-      ROOM.peer = null;
-      ONLINE.available = false;
-      if (state && state.voiceRoom) state.voiceRoom.code = "";
+      state = load() || fresh();
+      show("home");
       paintHome();
       onlineProbe();
       return;
     }
     if (data.t === "gstate") {
       if (!ONLINE.active || ONLINE.host) return;
+      if (ONLINE.hostId && data.state && data.state._hostId && data.state._hostId !== ONLINE.hostId) return;
       onlineApplyHostState(data.state);
       return;
     }
@@ -1326,56 +1502,46 @@
     if (!ONLINE.active && !ONLINE.pending && !ONLINE.game) return;
     var was = ONLINE.active || ONLINE.pending;
     ONLINE.stopping = true;
+    if (ONLINE.active) mqttPublish(MQ_TOPICS.act, { t: "leave", guestId: MQ.id });
     ONLINE.active = false;
     ONLINE.pending = false;
+    clearTimeout(ONLINE.pendingTimer);
+    ONLINE.pendingToken = null;
     ONLINE.game = false;
     ONLINE.host = false;
-    ONLINE.claiming = false;
-    ROOM.claimOnly = false;
+    ONLINE.hostId = null;
     ONLINE.me = null;
     ONLINE.available = false;
     ONLINE.autoPrompted = true;
     ONLINE.requests = [];
+    MQ.role = "none";
     document.body.classList.remove("guest-mode");
-    try { if (ROOM.conn && ROOM.conn.open) ROOM.conn.send({ t: "leave" }); } catch (e) {}
-    if (ROOM.on || ROOM.peer || ROOM.conn) roomOff(true);
-    onlineProbeClose();
-    ROOM.code = "";
-    ROOM.on = false;
-    ROOM.host = false;
-    ROOM.status = "off";
-    ROOM.conn = null;
-    ROOM.conns = [];
-    ROOM.peer = null;
-    ONLINE.stopping = false;
     state = load() || fresh();
     show("home");
     paintHome();
     updateCallBtn();
     vnRenderRoom();
+    ONLINE.stopping = false;
     if (was && reason) toast(reason);
     onlineProbe();
   }
 
-  function onlineJoinRequest(conn, name) {
-    if (!ONLINE.host || !conn) return;
-    if (ONLINE.peers[conn.peer]) { sendWelcome(conn.peer); return; }
-    if (ONLINE.requests.some(function (r) { return r.peer === conn.peer; })) return;
-    var clean = String(name || "").trim().slice(0, 14) || "Khách";
-    ONLINE.requests.push({ peer: conn.peer, name: clean, conn: conn });
-    showJoinBar();
+  function onlineJoinRequest(guestId, name) {
+    if (!ONLINE.host || !guestId) return;
+    if (ONLINE.peers[guestId]) { sendWelcome(guestId); return; }
+    var p = addGuestPlayer(name, guestId);
+    if (!p) {
+      mqttPublish(mqttTopicTo(guestId), { t: "deny", reason: "Bàn đã đủ 6 người" });
+      return;
+    }
+    ONLINE.peers[guestId] = p.id;
+    sendWelcome(guestId);
+    paintTable();
+    save();
+    toast(p.name + " đã vào game");
   }
 
-  function showJoinBar() {
-    if (!ONLINE.host || !ONLINE.requests.length) { hideJoinBar(); return; }
-    var req = ONLINE.requests[0];
-    var bar = $("joinBar");
-    var nm = $("joinName");
-    if (!bar || !nm) return;
-    nm.textContent = req.name;
-    bar.hidden = false;
-    bar.classList.add("on");
-  }
+  function showJoinBar() { hideJoinBar(); }
 
   function hideJoinBar() {
     var bar = $("joinBar");
@@ -1384,31 +1550,7 @@
     bar.classList.remove("on");
   }
 
-  function joinRespond(ok) {
-    var req = ONLINE.requests.shift();
-    if (!req) { hideJoinBar(); return; }
-    var conn = req.conn || onlineConnFor(req.peer);
-    if (!conn || !conn.open) {
-      if (ONLINE.requests.length) showJoinBar(); else hideJoinBar();
-      return;
-    }
-    var deny = function (why) {
-      try { if (conn && conn.open) conn.send({ t: "deny", reason: why }); } catch (e) {}
-      setTimeout(function () { try { if (conn) conn.close(); } catch (e) {} }, 400);
-      if (ONLINE.requests.length) showJoinBar(); else hideJoinBar();
-    };
-    if (!ok) { deny("Chủ game từ chối"); return; }
-    if (state.players.length >= 6) { deny("Bàn đã đủ 6 người"); return; }
-    var p = addGuestPlayer(req.name, req.peer);
-    if (!p) { deny("Không thêm được người chơi"); return; }
-    ONLINE.peers[req.peer] = p.id;
-    sendWelcome(req.peer);
-    paintTable();
-    save();
-    toast(p.name + " đã vào game");
-    updateCallBtn();
-    if (ONLINE.requests.length) showJoinBar(); else hideJoinBar();
-  }
+  function joinRespond() { hideJoinBar(); }
 
   function addGuestPlayer(name, peer) {
     if (state.players.length >= 6) return null;
@@ -1436,22 +1578,23 @@
     return p;
   }
 
-  function sendWelcome(peer) {
-    var conn = onlineConnFor(peer);
-    var pid = ONLINE.peers[peer];
-    if (!conn || !conn.open || !pid) return;
+  function sendWelcome(guestId) {
+    var pid = ONLINE.peers[guestId];
+    if (!pid) return;
     var copy = onlineStateCopy();
     var p = playerById(pid);
-    try { conn.send({ t: "welcome", playerId: pid, state: copy, name: p ? p.name : "" }); } catch (e) {}
+    mqttPublish(mqttTopicTo(guestId), { t: "welcome", playerId: pid, state: copy, name: p ? p.name : "" });
   }
 
-  function onlineDropPeer(peer) {
-    var pid = ONLINE.peers[peer];
+  function onlineDropPeer(guestId) {
+    if (!guestId) return;
+    var pid = ONLINE.peers[guestId];
     if (!pid) return;
     var p = playerById(pid);
     if (p) p.online = false;
-    delete ONLINE.peers[peer];
+    delete ONLINE.peers[guestId];
     updateCallBtn();
+    save();
   }
 
   function onlineGuestBet(face) {
@@ -1461,41 +1604,38 @@
     if (!me) return;
     var idx = state.players.indexOf(me);
     if (state.mode === "rotate" && idx === state.banker) { toast("Bạn đang làm cái"); return; }
-    if (!ROOM.conn || !ROOM.conn.open) { toast("Mất kết nối game"); return; }
-    try { ROOM.conn.send({ t: "gbet", face: face }); } catch (e) {}
+    if (me.coins < 1) { toast("Không đủ xu"); return; }
+    mqttPublish(MQ_TOPICS.act, { t: "gbet", guestId: MQ.id, face: face });
   }
 
   function onlineGuestTake(face) {
     if (!ONLINE.active || ONLINE.host) return;
     if (state.phase !== "bet" || animating) return;
-    if (!ROOM.conn || !ROOM.conn.open) return;
-    try { ROOM.conn.send({ t: "gtake", face: face }); } catch (e) {}
+    var me = playerById(ONLINE.me);
+    if (!me) return;
+    if (!((state.bets[me.id] || {})[face])) { toast("Không có đồng nào ở ô này"); return; }
+    mqttPublish(MQ_TOPICS.act, { t: "gtake", guestId: MQ.id, face: face });
   }
 
-  function onlineApplyBet(peer, face) {
-    if (!ONLINE.host || !peer) return;
-    var pid = ONLINE.peers[peer];
+  function onlineApplyBet(guestId, face) {
+    if (!ONLINE.host || !guestId) return;
+    var pid = ONLINE.peers[guestId];
     if (!pid) return;
     placeFor(pid, face);
   }
 
-  function onlineApplyTake(peer, face) {
-    if (!ONLINE.host || !peer) return;
-    var pid = ONLINE.peers[peer];
+  function onlineApplyTake(guestId, face) {
+    if (!ONLINE.host || !guestId) return;
+    var pid = ONLINE.peers[guestId];
     if (!pid) return;
     takeBack(pid, face, true);
   }
 
-  function onlineMessage(data, src) {
-    var peer = src ? src.peer : null;
-    if (data.t === "join") { if (ONLINE.host) onlineJoinRequest(src, data.name); return; }
-    if (data.t === "gbet") { if (ONLINE.host) onlineApplyBet(peer, data.face); return; }
-    if (data.t === "gtake") { if (ONLINE.host) onlineApplyTake(peer, data.face); return; }
-    if (data.t === "leave") { if (ONLINE.host && peer) onlineDropPeer(peer); return; }
-    if (data.t === "welcome" || data.t === "deny" || data.t === "gstate") {
-      if (!ONLINE.host) onlineGuestMessage(data);
-      return;
-    }
+  function onlineMessage() {}
+
+  function modalVisible() {
+    var m = $("modal");
+    return !!m && getComputedStyle(m).display !== "none";
   }
 
   function roomAutoPlay(note) {
@@ -2091,7 +2231,7 @@
     return (
       '<button class="close" type="button" data-close>×</button><h3>' + esc(me ? me.name : "Khách") + " · khách</h3>" +
       '<div class="menu-list">' +
-      '<button type="button" data-act="voice-note">Tin nhắn thoại' + (VN.notes.length ? " · " + VN.notes.length : "") + "</button>" +
+      (ONLINE.game ? "" : '<button type="button" data-act="voice-note">Tin nhắn thoại' + (VN.notes.length ? " · " + VN.notes.length : "") + "</button>") +
       '<button type="button" data-act="sound">Âm thanh: ' + (state.sound ? "Bật" : "Tắt") + "</button>" +
       '<button type="button" data-act="voice">Giọng đọc: ' + esc(voiceLabel()) + "</button>" +
       '<button type="button" data-act="style">Kiểu đọc: ' + voiceStyleLabel() + "</button>" +
@@ -2113,7 +2253,7 @@
       '<button class="close" type="button" data-close>×</button><h3>Bàn chơi</h3>' +
       '<div class="menu-list">' +
       '<button type="button" data-act="join">Người mới tham gia</button>' +
-      '<button type="button" data-act="voice-note">Tin nhắn thoại' + (VN.notes.length ? " · " + VN.notes.length : "") + "</button>" +
+      (ONLINE.game ? "" : '<button type="button" data-act="voice-note">Tin nhắn thoại' + (VN.notes.length ? " · " + VN.notes.length : "") + "</button>") +
       (ONLINE.game ? "" : '<button type="button" data-act="room">Phòng thoại: ' + (ROOM.on ? "Đang bật · " + ROOM.code : "Tắt") + "</button>") +
       '<button type="button" data-act="online">Chơi online: ' + (ONLINE.host ? "Đang bật · " + Object.keys(ONLINE.peers).length + " khách" : (ONLINE.claiming ? "Đang kết nối…" : "Bật")) + "</button>" +
       '<button type="button" data-act="bank">Đổi người làm cái</button>' +
@@ -2745,6 +2885,7 @@
   }
 
   function gift(i, amt) {
+    if (ONLINE.active && !ONLINE.host) return;
     var p = state.players[i];
     if (!p) return;
     p.coins += amt;
@@ -2916,6 +3057,7 @@
     };
   }
   function setBanker(i) {
+    if (ONLINE.active && !ONLINE.host) { toast("Chỉ chủ game đổi cái"); return; }
     if (animating) return;
     if (state.phase === "bet" && totalStakes()) {
       toast("Xóa xu trên bàn trước khi đổi cái");
@@ -2931,6 +3073,7 @@
     save();
   }
   function openBorrow() {
+    if (ONLINE.active && !ONLINE.host) return;
     var me = activePlayer();
     if (!me) return;
     var others = state.players.filter(function (p) { return p.id !== me.id && p.coins > 0; });
@@ -2974,6 +3117,7 @@
     };
   }
   function repay(i) {
+    if (ONLINE.active && !ONLINE.host) { toast("Chỉ chủ game trả nợ"); return; }
     var p = state.players[i];
     if (!p) return;
     var row = (state.debts || []).filter(function (d) { return d.to === p.id && d.amount > 0; })[0];

@@ -408,7 +408,7 @@
     retry: null, stateTimer: null, stopping: false, claiming: false, autoPrompted: false,
     netToastAt: 0
   };
-  var GAME_VERSION = "49";
+  var GAME_VERSION = "50";
   var PEER_CFG = {
     iceServers: [
       { urls: "stun:stun.l.google.com:19302" },
@@ -546,7 +546,7 @@
     clearTimeout(ROOM.retry);
     ROOM.status = "wait";
     vnRenderRoom();
-    ROOM.retry = setTimeout(function () { if (ROOM.on) roomHost(); }, 3000);
+    ROOM.retry = setTimeout(function () { if (ROOM.on) roomHost(); }, 8000);
   }
 
   function roomRetryJoin() {
@@ -1050,6 +1050,7 @@
     ONLINE.host = false;
     ONLINE.claiming = true;
     ROOM.claimOnly = true;
+    toast("Đang bật online…");
     var ok = roomOn(LIVE_CODE);
     if (!ok) {
       ONLINE.game = false;
@@ -1126,7 +1127,7 @@
     clearTimeout(ONLINE.retry);
     ONLINE.retry = setTimeout(function () {
       if (!ONLINE.active && !ONLINE.host && !ONLINE.claiming && !ONLINE.pending) onlineProbe();
-    }, 6000);
+    }, 15000);
   }
 
   function modalVisible() {

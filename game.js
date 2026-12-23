@@ -65,7 +65,9 @@
       players: players,
       banker: 0,
       mode: "rotate",
-      rotateEach: true,
+      rotateEach: false,
+      debts: [],
+      layout: [],
       startCoins: 200,
       chip: 10,
       active: 1,
@@ -89,6 +91,8 @@
       var data = JSON.parse(raw);
       if (!data || !data.players || !data.players.length) return null;
       data.players.forEach(function (p, i) { p.seat = seatOf(p, i); });
+      if (!data.debts) data.debts = [];
+      if (!data.layout) data.layout = [];
       return data;
     } catch (e) {
       return null;
@@ -369,12 +373,11 @@
       '<div class="rule-faces">' + faces + "</div>" +
       "<ol>" +
       "<li>Mỗi người một màu và một túi xu. Xu này chỉ để chơi trong nhà.</li>" +
-      "<li>Một người làm Cái. Những người kia chạm tên mình, chọn xu, rồi chạm linh vật trên bàn.</li>" +
-      "<li>Được đặt nhiều linh vật. Chạm lại viên xu của mình trên bàn để lấy lại.</li>" +
-      "<li>Bấm Lắc. Chén mở ra 3 mặt. Mặt trên của mỗi xúc xắc là kết quả.</li>" +
+      "<li>Cả nhà thương lượng ai làm Cái. Bấm Làm cái trên tên người đó. Đổi khi muốn, trước lúc có xu trên bàn.</li>" +
+      "<li>Cái lắc trước. Đĩa nằm giữa bàn, úp lại. Rồi mới đặt xu.</li>" +
+      "<li>Chạm tên, chọn xu, chạm linh vật. Xong thì bấm Mở.</li>" +
       "<li>Trùng 1 mặt: thắng đúng số xu đã đặt. Trùng 2: thắng gấp đôi. Trùng 3: thắng gấp ba. Không trùng: mất số xu đó.</li>" +
-      "<li>Ví dụ: đặt 10 vào Cua, mở ra 2 mặt Cua. Thắng 20, túi tăng 20.</li>" +
-      "<li>Hết ván thì đổi người làm Cái, để ai cũng được lắc.</li>" +
+      "<li>Hết xu thì bấm Mượn xu, mượn của người khác. Có xu thì bấm Trả nợ.</li>" +
       "</ol>" +
       "<p>Máy chọn mặt ngẫu nhiên, không thiên vị ai.</p>"
     );
@@ -503,16 +506,23 @@
     });
   }
 
+  function debtTo(id) {
+    return (state.debts || []).reduce(function (n, d) { return d.to === id ? n + d.amount : n; }, 0);
+  }
   function paintPlayers() {
     $("players").innerHTML = state.players.map(function (p, i) {
       var tags = "";
       if (isBankerIndex(i)) tags += '<span class="tag">CÁI</span>';
-      var gift = p.coins < 10 ? '<button type="button" class="gift" data-gift="' + i + '">+50</button>' : "";
+      var owed = debtTo(p.id);
+      var debt = owed ? '<span class="debt">nợ ' + owed + '</span>' : "";
+      var extra = "";
+      if (!isBankerIndex(i) && state.mode !== "house") extra += '<button type="button" class="make" data-cai="' + i + '">Làm cái</button>';
+      if (owed) extra += '<button type="button" class="repay" data-repay="' + i + '">Trả nợ</button>';
       return (
         '<div class="player' + (i === state.active ? " on" : "") + (isBankerIndex(i) ? " banker" : "") + '" data-who="' + i + '" role="button" tabindex="0">' +
         '<img class="av" src="' + seatSrc(p, i) + '" alt="" style="--c:' + COLORS[p.color] + '">' +
         '<span class="who"><span class="nm">' + esc(p.name) + tags + '</span>' +
-        '<span class="coins">' + p.coins + " xu</span>" + gift + "</span></div>"
+        '<span class="coins">' + p.coins + " xu</span>" + debt + "</span>" + extra + "</div>"
       );
     }).join("");
     var b = banker();
@@ -537,37 +547,86 @@
       '<button type="button" class="mini" id="repeat">Giống</button>';
   }
 
+  function scatter() {
+    var spots = [];
+    var guard = 0;
+    while (spots.length < 3 && guard < 80) {
+      guard++;
+      var u = 0.08 + Math.random() * 0.84;
+      var v = 0.08 + Math.random() * 0.84;
+      var rot = Math.round(Math.random() * 64 - 32);
+      var ok = spots.every(function (s) { return Math.hypot(s.u - u, s.v - v) > 0.36; });
+      if (ok) spots.push({ u: u, v: v, rot: rot });
+    }
+    if (spots.length < 3) {
+      return [
+        { u: 0.2, v: 0.7, rot: -20 },
+        { u: 0.5, v: 0.24, rot: 7 },
+        { u: 0.78, v: 0.62, rot: 18 }
+      ];
+    }
+    return spots;
+  }
+  function dieStyle(well, size, spot) {
+    var cx = well[0] + spot.u * (well[2] - well[0]);
+    var cy = well[1] + spot.v * (well[3] - well[1]);
+    return "left:" + (cx - size / 2) + "%;top:" + (cy - size / 2) + "%;width:" + size + "%;transform:rotate(" + spot.rot + "deg)";
+  }
+  function renderDice() {
+    var plate = $("dicePlate");
+    var lift = $("diceLift");
+    if (!plate || !lift) return;
+    if (!state.dice || !state.dice.length || !state.layout || state.layout.length < 3) {
+      plate.innerHTML = "";
+      lift.innerHTML = "";
+      return;
+    }
+    var plateWell = [23, 30, 77, 70];
+    var liftWell = [34, 66, 66, 82];
+    plate.innerHTML = state.dice.map(function (id, i) {
+      var f = faceOf(id);
+      return '<img src="' + f.die + '" alt="' + f.name + '" style="' + dieStyle(plateWell, 15.5, state.layout[i]) + '">';
+    }).join("");
+    lift.innerHTML = state.dice.map(function (id, i) {
+      var f = faceOf(id);
+      return '<img src="' + f.die + '" alt="' + f.name + '" style="' + dieStyle(liftWell, 10.5, state.layout[i]) + '">';
+    }).join("");
+  }
   function paintStage() {
     var stage = $("stage");
-    stage.classList.remove("shake", "lift", "open");
-    if (state.phase === "reveal") stage.classList.add("open");
-    $("table").classList.toggle("ceremony", state.phase === "reveal" || animating);
-    var dice = $("dice");
+    if (!stage) return;
+    if (!animating) {
+      stage.classList.remove("shake", "lift", "open", "covered");
+      stage.classList.add(state.phase === "reveal" ? "open" : "covered");
+    }
+    if (state.phase === "reveal" || stage.classList.contains("lift") || stage.classList.contains("open")) renderDice();
+    else {
+      var plate = $("dicePlate");
+      var lift = $("diceLift");
+      if (plate) plate.innerHTML = "";
+      if (lift) lift.innerHTML = "";
+    }
     if (state.phase === "reveal" && state.dice.length) {
-      dice.innerHTML = state.dice.map(function (id) {
-        return '<img src="' + faceOf(id).die + '" alt="' + faceOf(id).name + '">';
-      }).join("");
       $("callout").innerHTML = state.dice.map(function (id) {
         var f = faceOf(id);
         return "<figure><img src=\"" + f.face + "\" alt=\"" + f.name + "\"><figcaption>" + f.name + "</figcaption></figure>";
       }).join("");
     } else {
-      dice.innerHTML = "";
       $("callout").innerHTML = "";
     }
     paintPay();
     paintHint();
     var act = $("act");
-    if (state.phase === "reveal") {
-      act.disabled = false;
-      act.innerHTML = "Ván tiếp";
-    } else if (animating) {
+    if (!act) return;
+    if (animating) {
       act.disabled = true;
-      act.innerHTML = "Đang lắc…";
+      act.textContent = "Đang lắc…";
+    } else if (state.phase === "reveal") {
+      act.disabled = false;
+      act.textContent = "Lắc tiếp";
     } else {
-      var stakes = totalStakes();
-      act.disabled = stakes <= 0;
-      act.textContent = "Lắc";
+      act.disabled = false;
+      act.textContent = "Mở";
     }
   }
 
@@ -597,8 +656,7 @@
     var el = $("hint");
     if (animating) { el.textContent = "Đang lắc…"; return; }
     if (state.phase === "reveal" && state.dice.length) {
-      var names = state.dice.map(function (id) { return faceOf(id).name; });
-      el.textContent = names.join("  ·  ") + "    ·    mặt trên là kết quả";
+      el.textContent = state.dice.map(function (id) { return faceOf(id).name; }).join(" · ");
       return;
     }
     var p = activePlayer();
@@ -611,8 +669,8 @@
     var mineSum = Object.keys(mine).reduce(function (n, k) { return n + mine[k]; }, 0);
     var room = coverRoom();
     var extra = state.mode === "rotate" && isFinite(room) ? "  ·  cái còn trả " + Math.max(0, room) + " xu" : "";
-    if (mineSum) el.textContent = p.name + " đã đặt " + mineSum + " xu. Đặt thêm, hoặc bấm Lắc." + extra;
-    else el.textContent = p.name + " đang đặt. Chọn xu, rồi chạm linh vật." + extra;
+    if (mineSum) el.textContent = p.name + " đã đặt " + mineSum + ". Đặt thêm, hoặc bấm Mở." + extra;
+    else el.textContent = "Đĩa đã úp. " + p.name + " chọn xu, chạm linh vật." + extra;
   }
 
   function paintTable() {
@@ -757,66 +815,61 @@
     return pack;
   }
 
-  function shake() {
+  function beginRound(isFirst) {
     if (animating) return;
-    if (state.phase === "reveal") { nextRound(); return; }
-    if (state.phase !== "bet") return;
-    if (totalStakes() <= 0) { toast("Đặt ít nhất một xu rồi hãy lắc"); return; }
     animating = true;
     Snd.unlock();
-    var dice = roll();
-    state.dice = dice;
-    paintStage();
+    if (!isFirst) state.round += 1;
+    state.bets = {};
+    state.log = [];
+    state.result = null;
+    state.dice = roll();
+    state.layout = scatter();
+    state.phase = "bet";
+    var next = state.players.findIndex(function (p, i) { return !isBankerIndex(i); });
+    if (next >= 0) state.active = next;
+    paintTable();
     var stage = $("stage");
-    stage.classList.remove("open", "lift");
-    stage.classList.add("shake");
+    stage.className = "dish shake";
     Snd.rattle();
-    if (navigator.vibrate) navigator.vibrate([20, 40, 20, 40, 20, 40, 30]);
-    var liftAt = reduceMotion ? 180 : 1200;
-    var openAt = reduceMotion ? 360 : 2000;
+    if (navigator.vibrate) navigator.vibrate([18, 36, 18, 36, 18]);
     setTimeout(function () {
-      stage.classList.remove("shake");
-      stage.classList.add("lift");
-      Snd.clink();
-    }, liftAt);
-    setTimeout(function () {
-      var pack = applyResult(dice);
-      state.phase = "reveal";
+      if (stage) stage.className = "dish covered";
       animating = false;
       paintTable();
+      save();
+    }, reduceMotion ? 180 : 1100);
+  }
+  function openBowl() {
+    if (animating || state.phase !== "bet") return;
+    if (!state.layout || state.layout.length < 3) state.layout = scatter();
+    animating = true;
+    renderDice();
+    var stage = $("stage");
+    stage.className = "dish lift";
+    Snd.clink();
+    setTimeout(function () {
+      var pack = applyResult(state.dice);
+      state.phase = "reveal";
+      animating = false;
+      if (stage) stage.className = "dish open";
+      paintTable();
       var won = pack.wins.some(function (w) { return w.paid > 0; });
-      var triple = dice[0] === dice[1] && dice[1] === dice[2];
+      var triple = state.dice[0] === state.dice[1] && state.dice[1] === state.dice[2];
       if (triple || pack.wins.some(function (w) { return w.n === 3; })) { Snd.big(); confetti(); }
       else if (won) Snd.win();
       else Snd.lose();
-      speak(dice);
+      speak(state.dice);
       save();
-    }, openAt);
+    }, reduceMotion ? 180 : 980);
   }
-
+  function shake() {
+    if (animating) return;
+    if (state.phase === "reveal" || !state.dice || !state.dice.length) beginRound(state.round < 1);
+    else openBowl();
+  }
   function nextRound() {
-    state.phase = "bet";
-    state.bets = {};
-    state.log = [];
-    state.dice = [];
-    state.result = null;
-    state.round += 1;
-    if (state.mode === "rotate") {
-      var broke = banker() && banker().coins <= 0;
-      if (state.rotateEach || broke) {
-        var n = state.players.length;
-        var i = (state.banker + 1) % n;
-        var guard = 0;
-        while (state.players[i].coins <= 0 && guard < n) {
-          i = (i + 1) % n;
-          guard++;
-        }
-        state.banker = i;
-      }
-    }
-    var next = state.players.findIndex(function (p, i) { return !isBankerIndex(i) && p.coins > 0; });
-    state.active = next >= 0 ? next : 0;
-    $("stage").className = "stage-art";
+    beginRound(false);
     paintTable();
     save();
   }
@@ -922,10 +975,13 @@
     state.lastBets = {};
     state.result = null;
     state.chip = state.startCoins >= 200 ? 10 : 5;
-    $("stage").className = "stage-art";
+    state.debts = [];
+    state.layout = [];
+    state.round = 1;
     save();
     show("table");
-    paintTable();
+    fitBoard();
+    beginRound(true);
     maybeBanner();
   }
 
@@ -937,7 +993,105 @@
     }
   }
 
+  function openPickBank() {
+    if (animating) return;
+    if (state.phase === "bet" && totalStakes()) {
+      toast("Xóa xu trên bàn trước khi đổi cái");
+      return;
+    }
+    openModal(
+      '<button class="close" type="button" data-close>×</button><h3>Ai làm cái?</h3>' +
+      '<div class="menu-list">' +
+      state.players.map(function (p, i) {
+        return '<button type="button" data-pick="' + i + '">' + esc(p.name) + (isBankerIndex(i) ? " · đang cái" : "") + "</button>";
+      }).join("") + "</div>"
+    );
+    $("modal").querySelector(".menu-list").onclick = function (e) {
+      var btn = e.target.closest("[data-pick]");
+      if (!btn) return;
+      closeModal();
+      setBanker(Number(btn.getAttribute("data-pick")));
+    };
+  }
+  function setBanker(i) {
+    if (animating) return;
+    if (state.phase === "bet" && totalStakes()) {
+      toast("Xóa xu trên bàn trước khi đổi cái");
+      return;
+    }
+    state.banker = i;
+    if (state.active === i) {
+      var next = state.players.findIndex(function (p, k) { return k !== i; });
+      if (next >= 0) state.active = next;
+    }
+    toast(state.players[i].name + " làm cái");
+    paintTable();
+    save();
+  }
+  function openBorrow() {
+    var me = activePlayer();
+    if (!me) return;
+    var others = state.players.filter(function (p) { return p.id !== me.id && p.coins > 0; });
+    if (!others.length) { toast("Không có ai còn xu để cho mượn"); return; }
+    openModal(
+      '<button class="close" type="button" data-close>×</button><h3>' + esc(me.name) + " mượn xu</h3>" +
+      "<p>Chọn người cho mượn.</p><div class=\"menu-list\">" +
+      others.map(function (p) {
+        return '<button type="button" data-lend="' + p.id + '">' + esc(p.name) + " · " + p.coins + " xu</button>";
+      }).join("") + "</div>"
+    );
+    $("modal").querySelector(".menu-list").onclick = function (e) {
+      var btn = e.target.closest("[data-lend]");
+      if (!btn) return;
+      var fromId = btn.getAttribute("data-lend");
+      var from = playerById(fromId);
+      openModal(
+        '<button class="close" type="button" data-close>×</button><h3>Mượn của ' + esc(from.name) + "</h3>" +
+        '<div class="choices">' +
+        [10, 20, 50, from.coins].filter(function (n, i, a) { return n > 0 && a.indexOf(n) === i && n <= from.coins; }).map(function (n) {
+          return '<button type="button" class="choice" data-amt="' + n + '">' + (n === from.coins ? "Hết " + n : n) + "</button>";
+        }).join("") + "</div>"
+      );
+      $("modal").onclick = function (ev) {
+        if (ev.target === $("modal") || ev.target.closest("[data-close]")) { closeModal(); return; }
+        var amtBtn = ev.target.closest("[data-amt]");
+        if (!amtBtn) return;
+        var amt = Number(amtBtn.getAttribute("data-amt"));
+        if (from.coins < amt) { toast(from.name + " không đủ xu"); return; }
+        from.coins -= amt;
+        me.coins += amt;
+        state.debts = state.debts || [];
+        var row = state.debts.filter(function (d) { return d.from === from.id && d.to === me.id; })[0];
+        if (row) row.amount += amt;
+        else state.debts.push({ from: from.id, to: me.id, amount: amt });
+        toast(me.name + " mượn " + amt + " xu của " + from.name);
+        closeModal();
+        paintTable();
+        save();
+      };
+    };
+  }
+  function repay(i) {
+    var p = state.players[i];
+    if (!p) return;
+    var row = (state.debts || []).filter(function (d) { return d.to === p.id && d.amount > 0; })[0];
+    if (!row) return;
+    var pay = Math.min(p.coins, row.amount);
+    if (!pay) { toast(p.name + " chưa có xu để trả"); return; }
+    var lender = playerById(row.from);
+    p.coins -= pay;
+    if (lender) lender.coins += pay;
+    row.amount -= pay;
+    state.debts = state.debts.filter(function (d) { return d.amount > 0; });
+    toast(p.name + " trả " + pay + " xu" + (lender ? " cho " + lender.name : ""));
+    paintTable();
+    save();
+  }
   function onTableClick(e) {
+    var cai = e.target.closest("[data-cai]");
+    if (cai) { setBanker(Number(cai.getAttribute("data-cai"))); return; }
+    var back = e.target.closest("[data-repay]");
+    if (back) { repay(Number(back.getAttribute("data-repay"))); return; }
     var giftBtn = e.target.closest(".gift");
     if (giftBtn) { gift(Number(giftBtn.getAttribute("data-gift")), 50); return; }
     var who = e.target.closest("[data-who]");
@@ -955,6 +1109,8 @@
     else if (t.id === "clearMine") clearMine();
     else if (t.id === "repeat") repeatLast();
     else if (t.id === "act") { Snd.unlock(); shake(); }
+    else if (t.id === "pickBank") openPickBank();
+    else if (t.id === "borrow") openBorrow();
     else if (t.id === "btnSound") { state.sound = !state.sound; save(); paintPlayers(); }
     else if (t.id === "btnFull" || t.id === "bannerFull") goFull();
     else if (t.id === "btnHelp") openModal(rulesHtml());
@@ -1044,10 +1200,33 @@
       state.active = mode === "rotate" ? 1 : 0;
       state.chip = start >= 200 ? 10 : 5;
       closeModal();
-      $("stage").className = "stage-art";
-      save();
-      paintTable();
+      show("table");
+      fitBoard();
+      beginRound(true);
     };
+  }
+  function fitBoard() {
+    var board = $("board");
+    if (!board) return;
+    var vw = window.innerWidth;
+    var vh = window.innerHeight;
+    var ia = 1248 / 832;
+    var w, h, x, y;
+    if (vw / vh > ia) {
+      w = vw;
+      h = vw / ia;
+      x = 0;
+      y = (vh - h) / 2;
+    } else {
+      h = vh;
+      w = vh * ia;
+      y = 0;
+      x = (vw - w) / 2;
+    }
+    board.style.left = x + "px";
+    board.style.top = y + "px";
+    board.style.width = w + "px";
+    board.style.height = h + "px";
   }
 
   function onKey(e) {
@@ -1087,10 +1266,13 @@
       Snd.unlock();
       state = load() || fresh();
       show("table");
-      paintTable();
+      fitBoard();
+      if (!state.dice || !state.dice.length || !state.layout || state.layout.length < 3) beginRound(true);
+      else paintTable();
       maybeBanner();
     };
     $("table").addEventListener("click", onTableClick);
+    window.addEventListener("resize", fitBoard);
     $("bannerHide").onclick = function () {
       $("fullBanner").hidden = true;
       try { sessionStorage.setItem("baucua-banner", "1"); } catch (e) {}

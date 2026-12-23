@@ -12,7 +12,7 @@
 <link rel="icon" href="assets/icon-180.png">
 <link rel="apple-touch-icon" href="assets/icon-180.png">
 <title>Bầu Cua</title>
-<link rel="stylesheet" href="game.css?v=3">
+<link rel="stylesheet" href="game.css?v=4">
 </head>
 <body>
 <section id="home" class="screen on">
@@ -42,43 +42,44 @@
 </section>
 
 <section id="table" class="screen">
-  <header class="top">
-    <div class="brand">BẦU CUA</div>
-    <div class="top-meta" id="topMeta"></div>
-    <p class="hint live" id="hint"></p>
-    <div class="top-actions">
-      <button type="button" id="btnSound" title="Âm thanh" aria-label="Âm thanh">♪</button>
-      <button type="button" id="btnFull" title="Toàn màn hình" aria-label="Toàn màn hình">⛶</button>
-      <button type="button" id="btnHelp" title="Cách chơi" aria-label="Cách chơi">?</button>
-      <button type="button" id="btnMenu" title="Menu" aria-label="Menu">⋯</button>
+  <div class="felt" id="felt">
+    <div class="board" id="board">
+      <img class="mat" src="assets/board.jpg" alt="">
+      <div class="hits" id="hits"></div>
     </div>
-  </header>
-  <div class="table">
-    <div class="board-wrap">
-      <div class="board" id="board">
-        <img class="mat" src="assets/board.jpg" alt="Bàn bầu cua tôm cá gà nai">
-        <div class="hits" id="hits"></div>
+    <div class="dish covered" id="stage">
+      <div class="shot plate-shot">
+        <img class="base" src="assets/IMG_2900.png" alt="">
+        <div class="dice" id="dicePlate"></div>
       </div>
+      <div class="shot lift-shot">
+        <img class="base" src="assets/IMG_2919.png" alt="">
+        <div class="dice" id="diceLift"></div>
+      </div>
+      <img class="bowl" src="assets/IMG_2899.png" alt="">
     </div>
-    <div class="veil"></div>
-    <aside class="stage-col">
-      <div class="stage-card">
-        <div class="stage-art" id="stage">
-          <img class="layer plate" src="assets/IMG_2900.png" alt="">
-          <div class="dice" id="dice"></div>
-          <img class="layer lift" src="assets/IMG_2919.png" alt="">
-          <img class="layer bowl" src="assets/IMG_2899.png" alt="Chén đang đậy">
-        </div>
-        <div class="callout" id="callout"></div>
-        <div class="pay" id="pay"></div>
-      </div>
-    </aside>
   </div>
-  <footer class="dock">
+  <aside class="rail">
+    <div class="rail-top">
+      <span id="topMeta"></span>
+      <div class="top-actions">
+        <button type="button" id="btnSound" title="Âm thanh" aria-label="Âm thanh">♪</button>
+        <button type="button" id="btnFull" title="Toàn màn hình" aria-label="Toàn màn hình">⛶</button>
+        <button type="button" id="btnHelp" title="Cách chơi" aria-label="Cách chơi">?</button>
+        <button type="button" id="btnMenu" title="Menu" aria-label="Menu">⋯</button>
+      </div>
+    </div>
+    <p class="hint" id="hint"></p>
+    <div class="callout" id="callout"></div>
+    <div class="pay" id="pay"></div>
     <div class="players" id="players"></div>
+    <div class="rail-row">
+      <button type="button" class="mini" id="pickBank">Chọn cái</button>
+      <button type="button" class="mini" id="borrow">Mượn xu</button>
+    </div>
     <div class="tray" id="tray"></div>
     <button type="button" id="act" class="btn-gold">Lắc</button>
-  </footer>
+  </aside>
 </section>
 
 <div id="modal" class="modal" hidden></div>
@@ -89,6 +90,6 @@
   <button type="button" class="btn-gold" id="bannerFull">Hết màn hình</button>
   <button type="button" class="icon-btn" id="bannerHide" aria-label="Đóng">×</button>
 </div>
-<script src="game.js?v=3"></script>
+<script src="game.js?v=4"></script>
 </body>
 </html>

@@ -585,11 +585,11 @@
     var liftWell = [34, 66, 66, 82];
     plate.innerHTML = state.dice.map(function (id, i) {
       var f = faceOf(id);
-      return '<img src="' + f.die + '" alt="' + f.name + '" style="' + dieStyle(plateWell, 15.5, state.layout[i]) + '">';
+      return '<img src="' + f.die + '" alt="' + f.name + '" style="' + dieStyle(plateWell, 18, state.layout[i]) + '">';
     }).join("");
     lift.innerHTML = state.dice.map(function (id, i) {
       var f = faceOf(id);
-      return '<img src="' + f.die + '" alt="' + f.name + '" style="' + dieStyle(liftWell, 10.5, state.layout[i]) + '">';
+      return '<img src="' + f.die + '" alt="' + f.name + '" style="' + dieStyle(liftWell, 13, state.layout[i]) + '">';
     }).join("");
   }
   function paintStage() {

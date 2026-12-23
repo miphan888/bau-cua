@@ -492,26 +492,10 @@ body.grid .cell { outline: 2px dashed rgba(255, 40, 40, 0.85); }
 }
 .dice {
   position: absolute;
-  left: 18%;
-  right: 18%;
-  top: 38%;
-  height: 26%;
-  z-index: 2;
-  opacity: 0;
+  inset: 0;
+  z-index: 5;
+  opacity: 1;
   pointer-events: none;
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 8%;
-}
-.dice img {
-  position: static;
-  width: 28%;
-  flex: 0 0 28%;
-  height: auto;
-  --rot: 0deg;
-  transform: rotate(var(--rot));
-  filter: drop-shadow(0 6px 4px rgba(0, 0, 0, 0.28));
 }
 .dice img:nth-child(1) { --rot: -8deg; }
 .dice img:nth-child(2) { --rot: 1deg; }
@@ -930,13 +914,27 @@ body.grid .cell { outline: 2px dashed rgba(255, 40, 40, 0.85); }
 .dish.lift .lift-shot { opacity: 1; }
 .dish.open .plate-shot { opacity: 1; }
 .dish.shake .bowl { animation: rattle 0.08s linear infinite; }
-.shot .dice { position: absolute; inset: 0; }
+.shot .dice {
+  position: absolute;
+  inset: 0;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 1;
+  display: block;
+  z-index: 6;
+}
 .shot .dice img {
   position: absolute;
   height: auto;
   max-width: none;
-  filter: drop-shadow(0 5px 3px rgba(0, 0, 0, 0.28));
+  z-index: 6;
+  filter: drop-shadow(0 6px 4px rgba(0, 0, 0, 0.35));
 }
+.shot .base { position: relative; z-index: 1; }
 .rail {
   position: fixed;
   right: max(14px, env(safe-area-inset-right));

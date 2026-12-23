@@ -524,8 +524,12 @@
       if (!toks || !r.width) return;
       var dx = (r.left + r.width / 2) - cx;
       var padY = r.height * 0.06;
-      var bandTop = r.top + padY;
-      var bandBottom = r.bottom - padY;
+      var bandTop = Math.max(r.top + padY, 8);
+      var bandBottom = Math.min(r.bottom - padY, window.innerHeight - 8);
+      if (bandBottom - bandTop < 50) {
+        bandTop = Math.max(r.top + padY, 0);
+        bandBottom = Math.min(r.bottom - padY, window.innerHeight);
+      }
       var top, height;
       if (Math.abs(dx) < R) {
         var dy = Math.sqrt(R * R - dx * dx);

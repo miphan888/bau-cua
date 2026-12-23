@@ -638,6 +638,7 @@
     conn.on("close", function () {
       ROOM.conns = ROOM.conns.filter(function (c) { return c !== conn; });
       callDropGuest(conn.peer);
+      if (!ROOM.conns.length && ROOM.call.on) callStop(true);
       vnRenderRoom();
     });
     conn.on("error", function () {});
@@ -701,6 +702,7 @@
     btn.hidden = !has;
     btn.classList.toggle("on", !!ROOM.call.on);
     btn.classList.toggle("calling", !!ROOM.call.on && !ROOM.call.connected && !ROOM.host);
+    btn.setAttribute("aria-label", ROOM.call.on ? "Tắt nói chuyện" : "Nói chuyện");
     var txt = $("callTxt");
     if (!txt) return;
     if (!ROOM.call.on) txt.textContent = "Nói chuyện";
@@ -1187,6 +1189,7 @@
 
   function vnPlayNote(n, auto) {
     if (!n) return;
+    if (ROOM.call.on && !auto) { toast("Đang nói chuyện — tắt trước khi nghe tin nhắn"); return; }
     vnStopAudio();
     var a = ROOM.audio || new Audio();
     a.preload = "auto";

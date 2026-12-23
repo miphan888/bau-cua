@@ -1117,7 +1117,7 @@ body.grid .cell { outline: 2px dashed rgba(255, 40, 40, 0.85); }
 #home {
   padding: 0;
   overflow: hidden;
-  background: #2a0a0c url("assets/home-bg.jpg") center / cover no-repeat;
+  background: #2a0a0c url("assets/home-bg.jpg") center top / cover no-repeat;
 }
 #home.on {
   flex-direction: column;
@@ -1516,6 +1516,12 @@ body.grid .cell { outline: 2px dashed rgba(255, 40, 40, 0.85); }
   line-height: 1.5;
   color: #6b5140;
   max-width: 34ch;
+}
+.rot-card .rot-sub {
+  margin: -6px auto 14px;
+  font-size: 11.5px;
+  color: #8a6a4a;
+  max-width: 40ch;
 }
 .rot-actions { display: flex; justify-content: center; gap: 10px; flex-wrap: wrap; }
 .rot-actions button { min-height: 42px; padding: 0 20px; border-radius: 999px; font-size: 14px; }

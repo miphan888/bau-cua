@@ -1414,7 +1414,8 @@
   function syncRotate() {
     var el = $("rotate");
     if (!el) return;
-    var want = window.innerHeight > window.innerWidth && !rotSkipped && (screenOn("setup") || screenOn("table"));
+    var want = window.innerHeight > window.innerWidth && !rotSkipped &&
+      (screenOn("home") || screenOn("setup") || screenOn("table"));
     el.hidden = !want;
   }
   function showInstall() {

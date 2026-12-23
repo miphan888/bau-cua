@@ -683,12 +683,15 @@
       return;
     }
     if (data.t !== "voice" || !data.id || !data.buf) return;
+    if (ONLINE.game && ROOM.host && src && !ONLINE.peers[src.peer]) return;
+    if (ONLINE.game && ROOM.host && !src) return;
     if (data.buf.byteLength && data.buf.byteLength > 3 * 1024 * 1024) return;
     if (ROOM.seen[data.id]) return;
     ROOM.seen[data.id] = 1;
     if (ROOM.host && src) {
       ROOM.conns.forEach(function (c) {
         if (c === src || !c.open) return;
+        if (ONLINE.game && !ONLINE.peers[c.peer]) return;
         try {
           c.send({
             t: data.t, id: data.id, from: data.from, dur: data.dur,
@@ -1102,12 +1105,17 @@
     }, 6000);
   }
 
+  function modalVisible() {
+    var m = $("modal");
+    return !!m && getComputedStyle(m).display !== "none";
+  }
+
   function onlineProbe() {
     if (ONLINE.active || ONLINE.host || ONLINE.claiming || ONLINE.pending) return;
     if (!window.Peer) return;
     onlineProbeClose();
     var p;
-    try { p = new Peer(undefined, { debug: 1 }); } catch (e) { return; }
+    try { p = new Peer(undefined, { debug: 0 }); } catch (e) { return; }
     ONLINE.probePeer = p;
     p.on("open", function () {
       if (ONLINE.probePeer !== p) return;
@@ -1121,6 +1129,12 @@
         clearTimeout(ONLINE.retry);
         ONLINE.retry = null;
         paintHome();
+        if (!ONLINE.autoPrompted && !ONLINE.active && !ONLINE.pending && screenOn("home") && !modalVisible()) {
+          ONLINE.autoPrompted = true;
+          setTimeout(function () {
+            if (ONLINE.available && !ONLINE.active && !ONLINE.pending && screenOn("home") && !modalVisible()) openOnlineJoin();
+          }, 450);
+        }
       });
       conn.on("data", function (data) { roomHandle(data, null); });
       conn.on("close", function () {
@@ -1224,6 +1238,7 @@
       ONLINE.active = true;
       ONLINE.host = false;
       ONLINE.game = true;
+      ONLINE.autoPrompted = true;
       ONLINE.me = data.playerId;
       ONLINE.available = false;
       clearTimeout(ONLINE.retry);
@@ -1289,6 +1304,7 @@
     ROOM.claimOnly = false;
     ONLINE.me = null;
     ONLINE.available = false;
+    ONLINE.autoPrompted = true;
     ONLINE.requests = [];
     document.body.classList.remove("guest-mode");
     try { if (ROOM.conn && ROOM.conn.open) ROOM.conn.send({ t: "leave" }); } catch (e) {}
@@ -1505,6 +1521,7 @@
       if (ROOM.host) {
         ROOM.conns.forEach(function (c) {
           if (!c.open) return;
+          if (ONLINE.game && !ONLINE.peers[c.peer]) return;
           try {
             c.send({
               t: msg.t, id: msg.id, from: msg.from, dur: msg.dur,
@@ -2288,9 +2305,10 @@
       var shown = state._showOld && state._showOld[p.id] != null ? state._showOld[p.id] : p.coins;
       var crown = banker ? '<i class="crown">CÁI</i>' : "";
       var you = ONLINE.active && !ONLINE.host && p.id === ONLINE.me ? '<i class="you">BẠN</i>' : "";
+      var on = ONLINE.active && !ONLINE.host ? p.id === ONLINE.me : i === state.active;
       var debt = owed ? '<i class="seat-debt">nợ ' + owed + "</i>" : "";
       return (
-        '<button type="button" class="seat s' + (i % 6) + (i === state.active ? " on" : "") + (banker ? " banker" : "") + '" data-who="' + i + '">' +
+        '<button type="button" class="seat s' + (i % 6) + (on ? " on" : "") + (banker ? " banker" : "") + '" data-who="' + i + '">' +
         '<img class="seat-av" src="' + seatSrc(p, i) + '" alt="" style="--c:' + COLORS[p.color] + '">' +
         '<span class="seat-body">' +
         '<span class="seat-name">' + esc(p.name) + crown + you + "</span>" +

@@ -1193,12 +1193,12 @@ body.grid .cell { outline: 2px dashed rgba(255, 40, 40, 0.85); }
   45% { box-shadow: 0 0 0 12px rgba(255, 220, 120, 0); }
   100% { box-shadow: 0 0 0 0 rgba(255, 220, 120, 0); }
 }
-.seat.s0 { left: 10px; bottom: 10px; }
-.seat.s1 { right: 10px; bottom: 10px; }
-.seat.s2 { left: 10px; top: 10px; }
-.seat.s3 { right: 62px; top: 10px; }
-.seat.s4 { left: 10px; top: 50%; transform: translateY(-50%); }
-.seat.s5 { right: 10px; top: 50%; transform: translateY(-50%); }
+.seat.s0 { left: calc(10px + env(safe-area-inset-left)); bottom: calc(10px + env(safe-area-inset-bottom)); }
+.seat.s1 { right: calc(10px + env(safe-area-inset-right)); bottom: calc(10px + env(safe-area-inset-bottom)); }
+.seat.s2 { left: calc(10px + env(safe-area-inset-left)); top: calc(10px + env(safe-area-inset-top)); }
+.seat.s3 { right: calc(62px + env(safe-area-inset-right)); top: calc(10px + env(safe-area-inset-top)); }
+.seat.s4 { left: calc(10px + env(safe-area-inset-left)); top: 50%; transform: translateY(-50%); }
+.seat.s5 { right: calc(10px + env(safe-area-inset-right)); top: 50%; transform: translateY(-50%); }
 .seat.s4:active, .seat.s5:active { transform: translateY(-50%) scale(0.97); }
 .seat-av {
   width: 42px;
@@ -1293,7 +1293,7 @@ body.grid .cell { outline: 2px dashed rgba(255, 40, 40, 0.85); }
 .vn {
   position: fixed;
   top: calc(64px + env(safe-area-inset-top));
-  right: 12px;
+  right: calc(12px + env(safe-area-inset-right));
   width: min(360px, calc(100vw - 24px));
   max-height: calc(100vh - 84px);
   background: #fbf6ec;

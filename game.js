@@ -357,6 +357,311 @@
     say(phrase, false);
   }
 
+  var VN = {
+    open: false, notes: [], senderId: null, holding: false, pointerY: 0,
+    rec: null, stream: null, chunks: [], start: 0, timer: null, meter: null,
+    analyser: null, actx: null, wave: [], cancel: false, audio: null, playingId: null
+  };
+
+  function vnSender() {
+    var p = VN.senderId ? playerById(VN.senderId) : null;
+    return p || activePlayer() || state.players[0];
+  }
+
+  function vnFmt(sec) {
+    var s = Math.max(0, Math.round(sec));
+    return Math.floor(s / 60) + ":" + ("0" + (s % 60)).slice(-2);
+  }
+
+  function vnPseudo(n) {
+    var out = [], seed = 0;
+    for (var i = 0; i < String(n.id).length; i++) seed += String(n.id).charCodeAt(i);
+    for (var k = 0; k < 26; k++) out.push(0.35 + Math.abs(Math.sin((k + seed) * 0.7)) * 0.65);
+    return out;
+  }
+
+  function vnBarsHtml(n) {
+    var src = n.wave && n.wave.length ? n.wave : vnPseudo(n);
+    var out = [];
+    for (var k = 0; k < 26; k++) {
+      var a = Math.floor(k * src.length / 26);
+      var b = Math.max(a + 1, Math.floor((k + 1) * src.length / 26));
+      var m = 0;
+      for (var j = a; j < b && j < src.length; j++) m = Math.max(m, src[j]);
+      out.push(m);
+    }
+    var max = Math.max.apply(null, out) || 1;
+    return out.map(function (v) { return '<i style="height:' + Math.max(4, Math.round(v / max * 24)) + 'px"></i>'; }).join("");
+  }
+
+  function vnRenderFrom() {
+    var el = $("vnFrom");
+    if (!el) return;
+    var p = vnSender();
+    var i = state.players.indexOf(p);
+    el.innerHTML = '<img src="' + seatSrc(p, i) + '" alt="" style="--c:' + COLORS[p.color] + '">' +
+      "<span>Gửi: " + esc(p.name) + "</span><i>▾</i>";
+  }
+
+  function vnRender() {
+    var list = $("vnList");
+    if (!list) return;
+    if (!VN.notes.length) {
+      list.innerHTML = '<p class="vn-empty">Chưa có tin nhắn.<br>Giữ nút micro để gửi lời nhắn.</p>';
+      return;
+    }
+    list.innerHTML = VN.notes.map(function (n) {
+      var p = playerById(n.playerId) || state.players[0];
+      var i = state.players.indexOf(p);
+      return '<div class="vn-bub" data-note="' + n.id + '" style="--c:' + COLORS[p.color] + '">' +
+        '<img class="vn-av" src="' + seatSrc(p, i) + '" alt="">' +
+        '<div class="vn-body"><span class="vn-name">' + esc(p.name) + "</span>" +
+        '<div class="vn-row">' +
+        '<button type="button" class="vn-play" data-play="' + n.id + '" aria-label="Phát"><i class="vn-tri"></i></button>' +
+        '<span class="vn-wave">' + vnBarsHtml(n) + "</span>" +
+        '<span class="vn-dur">' + vnFmt(n.dur) + "</span>" +
+        "</div></div></div>";
+    }).join("");
+    list.scrollTop = list.scrollHeight;
+  }
+
+  function vnPlayingUI() {
+    document.querySelectorAll(".vn-play").forEach(function (b) {
+      var on = VN.audio && VN.playingId === b.getAttribute("data-play") && !VN.audio.paused;
+      b.classList.toggle("pause", on);
+    });
+  }
+
+  function vnProgress(id, p) {
+    var bub = document.querySelector('.vn-bub[data-note="' + id + '"]');
+    if (!bub) return;
+    var bars = bub.querySelectorAll(".vn-wave i");
+    for (var i = 0; i < bars.length; i++) bars[i].classList.toggle("on", i / bars.length < p);
+  }
+
+  function vnStopAudio() {
+    if (VN.audio) {
+      try { VN.audio.pause(); } catch (e) {}
+      VN.audio = null;
+    }
+    VN.playingId = null;
+    document.querySelectorAll(".vn-wave i").forEach(function (b) { b.classList.remove("on"); });
+    vnPlayingUI();
+  }
+
+  function vnToggle(id) {
+    var n = null;
+    VN.notes.forEach(function (x) { if (x.id === id) n = x; });
+    if (!n) return;
+    if (VN.audio && VN.playingId === id) {
+      if (VN.audio.paused) VN.audio.play(); else VN.audio.pause();
+      vnPlayingUI();
+      return;
+    }
+    vnStopAudio();
+    var a = new Audio(n.url);
+    a.preload = "auto";
+    VN.audio = a;
+    VN.playingId = id;
+    a.onplay = vnPlayingUI;
+    a.onpause = vnPlayingUI;
+    a.onended = function () {
+      vnProgress(id, 0);
+      VN.audio = null;
+      VN.playingId = null;
+      vnPlayingUI();
+    };
+    a.ontimeupdate = function () {
+      var d = a.duration || n.dur || 1;
+      vnProgress(id, Math.min(1, a.currentTime / d));
+    };
+    a.play().catch(function () {
+      toast("Không phát được tin nhắn");
+      vnStopAudio();
+    });
+    vnPlayingUI();
+  }
+
+  function vnLiveBars() {
+    var box = $("vnBars");
+    if (!box) return;
+    var w = VN.wave.slice(-18);
+    box.innerHTML = w.map(function (v) { return '<i style="height:' + Math.max(3, Math.round(v * 18)) + 'px"></i>'; }).join("");
+  }
+
+  function vnTick() {
+    var dur = (performance.now() - VN.start) / 1000;
+    $("vnTime").textContent = vnFmt(dur);
+    if (dur >= 60) vnStop(false);
+  }
+
+  function vnMeter() {
+    try {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      VN.actx = new AC();
+      if (VN.actx.state === "suspended") VN.actx.resume();
+      var src = VN.actx.createMediaStreamSource(VN.stream);
+      VN.analyser = VN.actx.createAnalyser();
+      VN.analyser.fftSize = 256;
+      src.connect(VN.analyser);
+    } catch (e) { VN.analyser = null; }
+    VN.meter = setInterval(function () {
+      if (!VN.analyser) return;
+      var buf = new Uint8Array(VN.analyser.fftSize);
+      VN.analyser.getByteTimeDomainData(buf);
+      var sum = 0;
+      for (var i = 0; i < buf.length; i++) { var v = (buf[i] - 128) / 128; sum += v * v; }
+      var lvl = Math.min(1, Math.sqrt(sum / buf.length) * 4.5);
+      VN.wave.push(lvl);
+      vnLiveBars();
+    }, 90);
+  }
+
+  function vnStopStream() {
+    if (VN.stream) {
+      VN.stream.getTracks().forEach(function (t) { t.stop(); });
+      VN.stream = null;
+    }
+  }
+
+  function vnStart() {
+    if (VN.rec) return;
+    if (!navigator.mediaDevices || !window.MediaRecorder) { toast("Máy không hỗ trợ ghi âm"); return; }
+    navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+      VN.stream = stream;
+      if (!VN.holding) { vnStopStream(); toast("Giữ nút micro để ghi"); return; }
+      var types = ["audio/mp4", "audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus"];
+      var mime = "";
+      for (var i = 0; i < types.length; i++) {
+        if (MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(types[i])) { mime = types[i]; break; }
+      }
+      try {
+        VN.rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+      } catch (e) {
+        vnStopStream();
+        toast("Không ghi âm được trên máy này");
+        return;
+      }
+      VN.chunks = [];
+      VN.wave = [];
+      VN.cancel = false;
+      VN.start = performance.now();
+      VN.rec.ondataavailable = function (e) { if (e.data && e.data.size) VN.chunks.push(e.data); };
+      VN.rec.onstop = vnFinish;
+      VN.rec.start(150);
+      $("vnPanel").classList.add("rec");
+      $("vnLive").hidden = false;
+      $("vnLive").classList.remove("cancel");
+      $("vnTime").textContent = "0:00";
+      $("vnBars").innerHTML = "";
+      $("vnCancelTxt").textContent = "Kéo lên để hủy";
+      $("vnHint").textContent = "Đang ghi âm…";
+      vnMeter();
+      VN.timer = setInterval(vnTick, 100);
+      Snd.click();
+    }).catch(function () {
+      toast("Cần quyền micro để ghi âm");
+    });
+  }
+
+  function vnStop(cancelFlag) {
+    VN.cancel = !!cancelFlag;
+    if (!VN.rec) return;
+    try { VN.rec.stop(); } catch (e) {}
+    clearInterval(VN.timer);
+    clearInterval(VN.meter);
+    if (VN.actx) { try { VN.actx.close(); } catch (e) {} }
+    VN.actx = null;
+    VN.analyser = null;
+    VN.timer = null;
+    VN.meter = null;
+    $("vnPanel").classList.remove("rec");
+    $("vnLive").hidden = true;
+    $("vnLive").classList.remove("cancel");
+    $("vnHint").textContent = "Giữ để ghi âm · kéo lên để hủy";
+    Snd.click();
+  }
+
+  function vnFinish() {
+    var dur = (performance.now() - VN.start) / 1000;
+    var type = (VN.rec && VN.rec.mimeType) || "audio/webm";
+    var blob = new Blob(VN.chunks, { type: type });
+    VN.rec = null;
+    vnStopStream();
+    if (VN.cancel || dur < 0.5 || blob.size < 300) {
+      VN.chunks = [];
+      VN.wave = [];
+      return;
+    }
+    var sender = vnSender();
+    VN.notes.push({
+      id: uid(),
+      playerId: sender.id,
+      url: URL.createObjectURL(blob),
+      dur: Math.min(60, dur),
+      wave: VN.wave.slice(0, 240),
+      at: Date.now()
+    });
+    VN.chunks = [];
+    VN.wave = [];
+    vnRender();
+  }
+
+  function openVoice() {
+    VN.open = true;
+    $("vnPanel").hidden = false;
+    VN.senderId = vnSender().id;
+    vnRenderFrom();
+    vnRender();
+  }
+
+  function closeVoice() {
+    VN.open = false;
+    $("vnPanel").hidden = true;
+    if (VN.rec) vnStop(true);
+    VN.holding = false;
+    vnStopAudio();
+  }
+
+  function bindVoice() {
+    var panel = $("vnPanel");
+    if (!panel) return;
+    $("vnClose").onclick = closeVoice;
+    $("vnFrom").onclick = function () {
+      var p = vnSender();
+      var i = state.players.indexOf(p);
+      VN.senderId = state.players[(i + 1) % state.players.length].id;
+      vnRenderFrom();
+    };
+    $("vnList").onclick = function (e) {
+      var b = e.target.closest("[data-play]");
+      if (b) vnToggle(b.getAttribute("data-play"));
+    };
+    var mic = $("vnMic");
+    mic.addEventListener("pointerdown", function (e) {
+      e.preventDefault();
+      VN.holding = true;
+      VN.pointerY = e.clientY;
+      try { mic.setPointerCapture(e.pointerId); } catch (err) {}
+      vnStart();
+    });
+    mic.addEventListener("pointermove", function (e) {
+      if (!VN.rec) return;
+      VN.cancel = (e.clientY - VN.pointerY) < -60;
+      $("vnLive").classList.toggle("cancel", VN.cancel);
+      $("vnCancelTxt").textContent = VN.cancel ? "Thả để hủy" : "Kéo lên để hủy";
+    });
+    mic.addEventListener("pointerup", function () {
+      VN.holding = false;
+      if (VN.rec) vnStop(VN.cancel);
+    });
+    mic.addEventListener("pointercancel", function () {
+      VN.holding = false;
+      if (VN.rec) vnStop(true);
+    });
+    mic.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+  }
+
   function confetti() {
     if (reduceMotion) return;
     var c = $("fx");
@@ -449,6 +754,7 @@
       '<button class="close" type="button" data-close>×</button><h3>Bàn chơi</h3>' +
       '<div class="menu-list">' +
       '<button type="button" data-act="join">Người mới tham gia</button>' +
+      '<button type="button" data-act="voice-note">Tin nhắn thoại' + (VN.notes.length ? " · " + VN.notes.length : "") + "</button>" +
       '<button type="button" data-act="bank">Đổi người làm cái</button>' +
       '<button type="button" data-act="borrow">Mượn xu</button>' +
       (owed ? '<button type="button" data-act="repay">Trả nợ cho ' + esc(p.name) + "</button>" : "") +
@@ -1279,6 +1585,7 @@
       if (!btn) return;
       var act = btn.getAttribute("data-act");
       if (act === "join") { closeModal(); openJoin(); }
+      else if (act === "voice-note") { closeModal(); openVoice(); }
       else if (act === "bank") { closeModal(); openPickBank(); }
       else if (act === "borrow") { closeModal(); openBorrow(); }
       else if (act === "repay") { closeModal(); repay(state.active); }
@@ -1438,7 +1745,11 @@
       if (e.key === "Enter" && $("renameGo")) $("renameGo").click();
       return;
     }
-    if (e.key === "Escape") { closeModal(); return; }
+    if (e.key === "Escape") {
+      if (VN.open) { closeVoice(); return; }
+      closeModal();
+      return;
+    }
     var tableOn = $("table").classList.contains("on");
     if (!tableOn) return;
     var n = Number(e.key);
@@ -1458,6 +1769,7 @@
     state = saved || fresh();
     if (saved) state._usedForce = false;
     bindSetup();
+    bindVoice();
     $("btnNew").onclick = function () {
       Snd.unlock();
       var savedNow = load();

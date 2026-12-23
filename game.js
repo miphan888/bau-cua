@@ -48,7 +48,7 @@
     return "assets/seats/" + seatOf(p, i) + ".svg";
   }
   function blankPlayer(i) {
-    var names = ["Bố", "Con 1", "Con 2", "Mẹ", "Con 3", "Con 4"];
+    var names = ["Daddy", "Natalie", "Mommy", "Người 4", "Người 5", "Người 6"];
     return {
       id: uid(),
       name: names[i] || "Người " + (i + 1),
@@ -417,6 +417,7 @@
       "<li>Cái lắc trước. Đĩa nằm giữa bàn, úp lại. Rồi mới đặt xu.</li>" +
       "<li>Mỗi lần chạm linh vật là thêm 1 đồng 1 đô, mỗi người một đống riêng. Chạm đống đồng của mình để bớt 1 đồng. Xong thì chạm vào cái tô để mở.</li>" +
       "<li>Trùng 1 mặt: thắng đúng số xu đã đặt. Trùng 2: thắng gấp đôi. Trùng 3: thắng gấp ba. Không trùng: mất số xu đó.</li>" +
+      "<li>Người mới vào giữa ván: vào ⋯ → Người mới tham gia, nhận đúng số xu ban đầu.</li>" +
       "<li>Hết xu thì vào ⋯ → Mượn xu. Có xu thì vào ⋯ → Trả nợ.</li>" +
       "</ol>" +
       "<p>Máy chọn mặt ngẫu nhiên, không thiên vị ai.</p>"
@@ -447,6 +448,7 @@
     return (
       '<button class="close" type="button" data-close>×</button><h3>Bàn chơi</h3>' +
       '<div class="menu-list">' +
+      '<button type="button" data-act="join">Người mới tham gia</button>' +
       '<button type="button" data-act="bank">Đổi người làm cái</button>' +
       '<button type="button" data-act="borrow">Mượn xu</button>' +
       (owed ? '<button type="button" data-act="repay">Trả nợ cho ' + esc(p.name) + "</button>" : "") +
@@ -1276,7 +1278,8 @@
       var btn = e.target.closest("button");
       if (!btn) return;
       var act = btn.getAttribute("data-act");
-      if (act === "bank") { closeModal(); openPickBank(); }
+      if (act === "join") { closeModal(); openJoin(); }
+      else if (act === "bank") { closeModal(); openPickBank(); }
       else if (act === "borrow") { closeModal(); openBorrow(); }
       else if (act === "repay") { closeModal(); repay(state.active); }
       else if (act === "undo") { closeModal(); undo(); }
@@ -1321,6 +1324,37 @@
       else if (act === "new") confirmNew();
       else if (act === "home") { closeModal(); save(); show("home"); paintHome(); }
     };
+  }
+
+  function openJoin() {
+    if (state.players.length >= 6) { toast("Bàn đã đủ 6 người"); return; }
+    openModal(
+      '<button class="close" type="button" data-close>×</button><h3>Người mới tham gia</h3>' +
+      "<p>Nhập tên để vào bàn. Bạn nhận " + state.startCoins + " xu như mọi người.</p>" +
+      '<input class="rename" id="joinName" maxlength="14" placeholder="Tên của bạn" autocomplete="off">' +
+      '<div class="setup-actions"><button type="button" class="btn-cream" data-close>Hủy</button>' +
+      '<button type="button" class="btn-gold" id="joinGo">Tham gia</button></div>'
+    );
+    var input = $("joinName");
+    input.focus();
+    function go() {
+      var name = input.value.trim().slice(0, 14);
+      if (!name) { input.focus(); toast("Nhập tên để tham gia"); return; }
+      var lower = name.toLowerCase();
+      var dup = state.players.some(function (p) { return p.name.trim().toLowerCase() === lower; });
+      if (dup) { toast("Tên này đã có, chọn tên khác"); input.focus(); input.select(); return; }
+      var p = blankPlayer(state.players.length);
+      p.name = name;
+      p.coins = state.startCoins;
+      state.players.push(p);
+      state.active = state.players.length - 1;
+      closeModal();
+      paintTable();
+      save();
+      toast(name + " đã tham gia với " + state.startCoins + " xu");
+    }
+    $("joinGo").onclick = go;
+    input.onkeydown = function (e) { if (e.key === "Enter") { e.preventDefault(); go(); } };
   }
 
   function openRename() {

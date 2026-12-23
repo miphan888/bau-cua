@@ -404,9 +404,18 @@
 
   function menuHtml() {
     var p = activePlayer();
+    var owed = debtTo(p.id);
     return (
       '<button class="close" type="button" data-close>×</button><h3>Bàn chơi</h3>' +
       '<div class="menu-list">' +
+      '<button type="button" data-act="bank">Đổi người làm cái</button>' +
+      '<button type="button" data-act="borrow">Mượn xu</button>' +
+      (owed ? '<button type="button" data-act="repay">Trả nợ cho ' + esc(p.name) + "</button>" : "") +
+      '<button type="button" data-act="undo">Hoàn đồng vừa đặt</button>' +
+      '<button type="button" data-act="clear">Xóa đồng của ' + esc(p.name) + "</button>" +
+      '<button type="button" data-act="repeat">Đặt giống ván trước</button>' +
+      '<button type="button" data-act="sound">Âm thanh: ' + (state.sound ? "Bật" : "Tắt") + "</button>" +
+      '<button type="button" data-act="full">Toàn màn hình</button>' +
       '<button type="button" data-act="rename">Đổi tên ' + esc(p.name) + "</button>" +
       '<button type="button" data-act="gift">Cho ' + esc(p.name) + " thêm 50 xu</button>" +
       '<button type="button" data-act="giftall">Cho tất cả thêm 50 xu</button>' +
@@ -572,39 +581,26 @@
     return (state.debts || []).reduce(function (n, d) { return d.to === id ? n + d.amount : n; }, 0);
   }
   function paintPlayers() {
-    $("players").innerHTML = state.players.map(function (p, i) {
-      var tags = "";
-      if (isBankerIndex(i)) tags += '<span class="tag">CÁI</span>';
+    var box = $("seats");
+    if (!box) return;
+    box.innerHTML = state.players.map(function (p, i) {
+      var banker = isBankerIndex(i);
       var owed = debtTo(p.id);
-      var debt = owed ? '<span class="debt">nợ ' + owed + '</span>' : "";
-      var extra = "";
-      if (!isBankerIndex(i) && state.mode !== "house") extra += '<button type="button" class="make" data-cai="' + i + '">Làm cái</button>';
-      if (owed) extra += '<button type="button" class="repay" data-repay="' + i + '">Trả nợ</button>';
+      var shown = state._showOld && state._showOld[p.id] != null ? state._showOld[p.id] : p.coins;
+      var crown = banker ? '<i class="crown">CÁI</i>' : "";
+      var debt = owed ? '<i class="seat-debt">nợ ' + owed + "</i>" : "";
       return (
-        '<div class="player' + (i === state.active ? " on" : "") + (isBankerIndex(i) ? " banker" : "") + '" data-who="' + i + '" role="button" tabindex="0">' +
-        '<img class="av" src="' + seatSrc(p, i) + '" alt="" style="--c:' + COLORS[p.color] + '">' +
-        '<span class="who"><span class="nm">' + esc(p.name) + tags + '</span>' +
-        '<span class="coins">' + p.coins + " xu</span>" + debt + "</span>" + extra + "</div>"
+        '<button type="button" class="seat s' + (i % 6) + (i === state.active ? " on" : "") + (banker ? " banker" : "") + '" data-who="' + i + '">' +
+        '<img class="seat-av" src="' + seatSrc(p, i) + '" alt="" style="--c:' + COLORS[p.color] + '">' +
+        '<span class="seat-body">' +
+        '<span class="seat-name">' + esc(p.name) + crown + "</span>" +
+        '<span class="seat-coins"><i class="seat-coin"></i><b>' + shown + "</b>" + debt + "</span>" +
+        "</span></button>"
       );
     }).join("");
-    var b = banker();
-    var meta = "Ván " + state.round;
-    if (b) meta += "  ·  Cái: " + b.name + " (" + b.coins + ")";
-    else meta += "  ·  Máy làm cái";
-    var leader = state.players.slice().sort(function (a, c) { return c.coins - a.coins; })[0];
-    if (leader) meta += "  ·  Nhiều nhất: " + leader.name;
-    $("topMeta").textContent = meta;
-    $("btnSound").classList.toggle("on", state.sound);
-    $("btnSound").textContent = state.sound ? "♪" : "✕";
   }
 
-  function paintTray() {
-    $("tray").innerHTML =
-      '<span class="unit"><i class="usd"></i><span><b>1 đô</b><small>mỗi lần chạm</small></span></span>' +
-      '<button type="button" class="mini" id="undo">Hoàn</button>' +
-      '<button type="button" class="mini" id="clearMine">Xóa</button>' +
-      '<button type="button" class="mini" id="repeat">Giống</button>';
-  }
+  function paintTray() {}
 
   function scatter() {
     var size = 18;
@@ -652,76 +648,15 @@
       stage.classList.add(state.phase === "reveal" ? "open" : "covered");
     }
     renderDice();
-    if (state.phase === "reveal" && state.dice.length) {
-      $("callout").innerHTML = state.dice.map(function (id) {
-        var f = faceOf(id);
-        return "<figure><img src=\"" + f.face + "\" alt=\"" + f.name + "\"><figcaption>" + f.name + "</figcaption></figure>";
-      }).join("");
-    } else {
-      $("callout").innerHTML = "";
-    }
-    paintPay();
-    paintHint();
-    var act = $("act");
-    if (!act) return;
-    if (animating) {
-      act.disabled = true;
-      act.textContent = "Đang lắc…";
-    } else if (state.phase === "reveal") {
-      act.disabled = false;
-      act.textContent = "Lắc tiếp";
-    } else {
-      act.disabled = false;
-      act.textContent = "Mở";
-    }
+    var t = $("table");
+    if (t) t.classList.toggle("can-open", !animating && !state._payout && (state.phase === "bet" || state.phase === "reveal"));
   }
 
-  function paintPay() {
-    var box = $("pay");
-    var r = state.result;
-    if (state.phase !== "reveal" || !r) { box.innerHTML = ""; return; }
-    var html = "";
-    if (r.short) html += '<div class="pay-row"><span>Nhà cái không đủ xu, trả một phần.</span></div>';
-    r.rows.forEach(function (row) {
-      var cls = row.delta > 0 ? "up" : row.delta < 0 ? "down" : "";
-      var sign = row.delta > 0 ? "+" : "";
-      var word = row.delta > 0 ? "thắng" : row.delta < 0 ? "mất" : "hòa";
-      html += '<div class="pay-row"><span>' + esc(row.name) + (row.banker ? " · cái" : "") + "</span>" +
-        '<b class="' + cls + '">' + sign + row.delta + "</b>" +
-        (row.why ? '<div class="why">' + esc(row.why) + "</div>" : '<div class="why">' + word + "</div>") +
-        "</div>";
-    });
-    var counts = {};
-    state.dice.forEach(function (id) { counts[id] = (counts[id] || 0) + 1; });
-    var triple = Object.keys(counts).some(function (k) { return counts[k] === 3; });
-    if (triple) html = '<p class="tam">TAM ' + faceOf(state.dice[0]).name.toUpperCase() + "</p>" + html;
-    box.innerHTML = html;
-  }
-
-  function paintHint() {
-    var el = $("hint");
-    if (animating) { el.textContent = "Đang lắc…"; return; }
-    if (state.phase === "reveal" && state.dice.length) {
-      el.textContent = state.dice.map(function (id) { return faceOf(id).name; }).join(" · ");
-      return;
-    }
-    var p = activePlayer();
-    if (!p) { el.textContent = "Chọn người đặt"; return; }
-    if (isBankerIndex(state.active)) {
-      el.textContent = p.name + " đang làm cái, không đặt ván này. Chạm tên người khác.";
-      return;
-    }
-    var mine = state.bets[p.id] || {};
-    var mineSum = Object.keys(mine).reduce(function (n, k) { return n + mine[k]; }, 0);
-    var room = coverRoom();
-    var extra = state.mode === "rotate" && isFinite(room) ? "  ·  cái còn trả " + Math.max(0, room) + " xu" : "";
-    if (mineSum) el.textContent = p.name + " đã đặt " + mineSum + " đô. Chạm thêm, hoặc bấm Mở." + extra;
-    else el.textContent = "Đĩa đã úp. " + p.name + " chạm linh vật để thêm 1 đô." + extra;
-  }
+  function paintPay() {}
+  function paintHint() {}
 
   function paintTable() {
     paintPlayers();
-    paintTray();
     paintBets();
     paintStage();
   }
@@ -734,7 +669,6 @@
     }
     state.active = i;
     paintPlayers();
-    paintHint();
     save();
   }
 
@@ -834,7 +768,7 @@
     if (bnk) bnk.coins += pack.bankerDisplay;
     var rows = [];
     if (bnk) {
-      rows.push({ name: bnk.name, delta: pack.bankerDisplay, banker: true, why: pack.bankerDisplay >= 0 ? "nhận xu thua" : "trả thưởng" });
+      rows.push({ id: bnk.id, name: bnk.name, delta: pack.bankerDisplay, banker: true, why: pack.bankerDisplay >= 0 ? "nhận xu thua" : "trả thưởng" });
     }
     state.players.forEach(function (p) {
       if (bnk && p.id === bnk.id) return;
@@ -845,7 +779,7 @@
         if (!n) return faceOf(face).name + " mất " + b[face];
         return faceOf(face).name + " ×" + n + " thắng " + (b[face] * n);
       }).join(" · ");
-      rows.push({ name: p.name, delta: pack.display[p.id] || 0, why: why });
+      rows.push({ id: p.id, name: p.name, delta: pack.display[p.id] || 0, why: why });
     });
     state.result = { rows: rows, short: pack.short };
     state.history.push({ round: state.round, dice: dice.slice(), rows: rows.map(function (r) { return { name: r.name, delta: r.delta }; }) });
@@ -858,6 +792,8 @@
     if (animating) return;
     animating = true;
     Snd.unlock();
+    state._payout = false;
+    state._showOld = null;
     if (!isFirst) state.round += 1;
     state.bets = {};
     state.log = [];
@@ -879,20 +815,100 @@
       save();
     }, reduceMotion ? 180 : 1100);
   }
+  function seatCenter(i) {
+    var el = document.querySelector('.seat[data-who="' + i + '"]');
+    if (!el) return null;
+    var r = el.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2, el: el };
+  }
+
+  function flashSeat(el, delay) {
+    if (!el) return;
+    setTimeout(function () {
+      el.classList.add("receive");
+      setTimeout(function () { el.classList.remove("receive"); }, 800);
+    }, delay);
+  }
+
+  function flyCoins(from, to, n) {
+    var count = Math.min(n, 12);
+    for (var k = 0; k < count; k++) {
+      (function (k) {
+        setTimeout(function () {
+          var img = document.createElement("img");
+          img.src = "assets/coin-usd.png";
+          img.className = "fly-coin";
+          var x0 = from.x, y0 = from.y, x1 = to.x, y1 = to.y;
+          img.style.left = (x0 - 15) + "px";
+          img.style.top = (y0 - 15) + "px";
+          document.body.appendChild(img);
+          var mx = (x0 + x1) / 2 + (Math.random() * 70 - 35);
+          var my = Math.min(y0, y1) - 70 - Math.random() * 60;
+          var start = performance.now();
+          var dur = 680 + Math.random() * 180;
+          function step(t) {
+            var p = Math.min(1, (t - start) / dur);
+            var e = p < 0.5 ? 2 * p * p : -1 + (4 - 2 * p) * p;
+            var x = (1 - e) * (1 - e) * x0 + 2 * (1 - e) * e * mx + e * e * x1;
+            var y = (1 - e) * (1 - e) * y0 + 2 * (1 - e) * e * my + e * e * y1;
+            img.style.transform = "translate(" + (x - x0) + "px," + (y - y0) + "px) rotate(" + (e * 260) + "deg)";
+            if (p < 1) requestAnimationFrame(step);
+            else {
+              img.style.opacity = "0";
+              setTimeout(function () { img.remove(); }, 200);
+              if (k % 2 === 0 || k === count - 1) Snd.clink();
+            }
+          }
+          requestAnimationFrame(step);
+        }, k * 55);
+      })(k);
+    }
+  }
+
+  function flyPayout() {
+    var bnk = banker();
+    var bi = bnk ? state.players.indexOf(bnk) : -1;
+    var from = bi >= 0 ? seatCenter(bi) : { x: window.innerWidth / 2, y: 40, el: null };
+    if (!from) return;
+    (state.result && state.result.rows || []).forEach(function (row) {
+      if (row.banker) return;
+      var idx = -1;
+      state.players.forEach(function (p, i) { if (p.id === row.id) idx = i; });
+      if (idx < 0) return;
+      var to = seatCenter(idx);
+      if (!to) return;
+      var n = Math.abs(row.delta || 0);
+      if (!n) return;
+      if (row.delta > 0) {
+        flyCoins(from, to, n);
+        flashSeat(to.el, Math.min(n, 12) * 55 + 780);
+      } else {
+        flyCoins(to, from, n);
+      }
+    });
+  }
+
   function openBowl() {
-    if (animating || state.phase !== "bet") return;
+    if (animating || state._payout || state.phase !== "bet") return;
     if (!state.layout || state.layout.length < 3) state.layout = scatter();
     animating = true;
     renderDice();
     var stage = $("stage");
+    var tbl = $("table");
+    if (tbl) tbl.classList.remove("can-open");
     stage.className = "dish opening";
     Snd.clink();
     setTimeout(function () {
+      var before = {};
+      state.players.forEach(function (p) { before[p.id] = p.coins; });
       var pack = applyResult(state.dice);
       state.phase = "reveal";
+      state._showOld = before;
+      state._payout = true;
       animating = false;
       if (stage) stage.className = "dish open";
       paintTable();
+      flyPayout();
       var won = pack.wins.some(function (w) { return w.paid > 0; });
       var triple = state.dice[0] === state.dice[1] && state.dice[1] === state.dice[2];
       if (triple || pack.wins.some(function (w) { return w.n === 3; })) { Snd.big(); confetti(); }
@@ -900,10 +916,17 @@
       else Snd.lose();
       speak(state.dice);
       save();
+      var waitMs = reduceMotion ? 400 : 1600;
+      setTimeout(function () {
+        state._showOld = null;
+        state._payout = false;
+        paintTable();
+        save();
+      }, waitMs);
     }, reduceMotion ? 180 : 980);
   }
   function shake() {
-    if (animating) return;
+    if (animating || state._payout) return;
     if (state.phase === "reveal" || !state.dice || !state.dice.length) beginRound(state.round < 1);
     else openBowl();
   }
@@ -928,7 +951,6 @@
     if (!fn) { openModal(rulesHtml().replace("Cách chơi", "Hết màn hình") ); showInstall(); return; }
     var p = fn.call(el);
     if (p && p.catch) p.catch(showInstall);
-    $("fullBanner").hidden = true;
   }
   function showInstall() {
     openModal(
@@ -1022,15 +1044,6 @@
     fitBoard();
     placePiles();
     beginRound(true);
-    maybeBanner();
-  }
-
-  function maybeBanner() {
-    var standalone = window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone;
-    var touch = navigator.maxTouchPoints > 1;
-    if (touch && !standalone && !sessionStorage.getItem("baucua-banner")) {
-      $("fullBanner").hidden = false;
-    }
   }
 
   function openPickBank() {
@@ -1135,25 +1148,21 @@
     var giftBtn = e.target.closest(".gift");
     if (giftBtn) { gift(Number(giftBtn.getAttribute("data-gift")), 50); return; }
     var who = e.target.closest("[data-who]");
-    if (who && who.closest("#players")) { selectPlayer(Number(who.getAttribute("data-who"))); return; }
+    if (who && who.closest("#seats")) { selectPlayer(Number(who.getAttribute("data-who"))); return; }
     var t = e.target.closest("button");
     if (!t) return;
-    if (t.classList.contains("cell")) { place(t.getAttribute("data-face")); return; }
-    if (t.classList.contains("pile") || t.classList.contains("tok")) { takeBack(t.getAttribute("data-back"), t.getAttribute("data-face")); return; }
-    if (t.hasAttribute("data-chip")) {
-      state.chip = Number(t.getAttribute("data-chip"));
-      paintTray();
+    if (t.id === "dishHit") {
+      Snd.unlock();
+      if (state.phase === "reveal") {
+        if (!state._payout && !animating) beginRound(false);
+      } else openBowl();
       return;
     }
+    if (t.classList.contains("cell")) { place(t.getAttribute("data-face")); return; }
+    if (t.classList.contains("pile") || t.classList.contains("tok")) { takeBack(t.getAttribute("data-back"), t.getAttribute("data-face")); return; }
     if (t.id === "undo") undo();
     else if (t.id === "clearMine") clearMine();
     else if (t.id === "repeat") repeatLast();
-    else if (t.id === "act") { Snd.unlock(); shake(); }
-    else if (t.id === "pickBank") openPickBank();
-    else if (t.id === "borrow") openBorrow();
-    else if (t.id === "btnSound") { state.sound = !state.sound; save(); paintPlayers(); }
-    else if (t.id === "btnFull" || t.id === "bannerFull") goFull();
-    else if (t.id === "btnHelp") openModal(rulesHtml());
     else if (t.id === "btnMenu") openMenu();
   }
 
@@ -1164,7 +1173,18 @@
       var btn = e.target.closest("button");
       if (!btn) return;
       var act = btn.getAttribute("data-act");
-      if (act === "rename") openRename();
+      if (act === "bank") { closeModal(); openPickBank(); }
+      else if (act === "borrow") { closeModal(); openBorrow(); }
+      else if (act === "repay") { closeModal(); repay(state.active); }
+      else if (act === "undo") { closeModal(); undo(); }
+      else if (act === "clear") { closeModal(); clearMine(); }
+      else if (act === "repeat") { closeModal(); repeatLast(); }
+      else if (act === "sound") {
+        state.sound = !state.sound;
+        save();
+        openMenu();
+      } else if (act === "full") { closeModal(); goFull(); }
+      else if (act === "rename") openRename();
       else if (act === "gift") { closeModal(); gift(state.active, 50); }
       else if (act === "giftall") {
         closeModal();
@@ -1305,18 +1325,15 @@
     $("btnResume").onclick = function () {
       Snd.unlock();
       state = load() || fresh();
+      state._payout = false;
+      state._showOld = null;
       show("table");
       fitBoard();
       if (!state.dice || !state.dice.length || !state.layout || state.layout.length < 3) beginRound(true);
       else paintTable();
-      maybeBanner();
     };
     $("table").addEventListener("click", onTableClick);
     window.addEventListener("resize", function () { fitBoard(); placePiles(); });
-    $("bannerHide").onclick = function () {
-      $("fullBanner").hidden = true;
-      try { sessionStorage.setItem("baucua-banner", "1"); } catch (e) {}
-    };
     document.addEventListener("keydown", onKey);
     document.addEventListener("pointerdown", function () { if (state) Snd.unlock(); }, { once: false });
     if (window.speechSynthesis) speechSynthesis.onvoiceschanged = function () {};

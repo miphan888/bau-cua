@@ -12,7 +12,7 @@
 <link rel="icon" href="assets/icon-180.png">
 <link rel="apple-touch-icon" href="assets/icon-180.png">
 <title>Bầu Cua</title>
-<link rel="stylesheet" href="game.css?v=13">
+<link rel="stylesheet" href="game.css?v=16">
 </head>
 <body>
 <section id="home" class="screen on">
@@ -38,39 +38,17 @@
       </div>
       <img class="bowl" src="assets/IMG_2899.png" alt="">
       <div class="dice" id="dice"></div>
+      <div class="hand" id="hand" aria-hidden="true"><img src="assets/hand.svg" alt=""></div>
+      <button type="button" class="dish-hit" id="dishHit" aria-label="Mở chén"></button>
     </div>
   </div>
-  <aside class="rail">
-    <div class="rail-top">
-      <span id="topMeta"></span>
-      <div class="top-actions">
-        <button type="button" id="btnSound" title="Âm thanh" aria-label="Âm thanh">♪</button>
-        <button type="button" id="btnFull" title="Toàn màn hình" aria-label="Toàn màn hình">⛶</button>
-        <button type="button" id="btnHelp" title="Cách chơi" aria-label="Cách chơi">?</button>
-        <button type="button" id="btnMenu" title="Menu" aria-label="Menu">⋯</button>
-      </div>
-    </div>
-    <p class="hint" id="hint"></p>
-    <div class="callout" id="callout"></div>
-    <div class="pay" id="pay"></div>
-    <div class="players" id="players"></div>
-    <div class="rail-row">
-      <button type="button" class="mini" id="pickBank">Chọn cái</button>
-      <button type="button" class="mini" id="borrow">Mượn xu</button>
-    </div>
-    <div class="tray" id="tray"></div>
-    <button type="button" id="act" class="btn-gold">Lắc</button>
-  </aside>
+  <div class="seats" id="seats"></div>
+  <button type="button" class="gear" id="btnMenu" aria-label="Menu">⋯</button>
 </section>
 
 <div id="modal" class="modal" hidden></div>
 <div id="toast" role="status"></div>
 <canvas id="fx"></canvas>
-<div class="full-banner" id="fullBanner" hidden>
-  <p>Bấm để chơi hết màn hình iPad. Nếu vẫn còn thanh trình duyệt, thêm game vào Màn hình chính.</p>
-  <button type="button" class="btn-gold" id="bannerFull">Hết màn hình</button>
-  <button type="button" class="icon-btn" id="bannerHide" aria-label="Đóng">×</button>
-</div>
-<script src="game.js?v=14"></script>
+<script src="game.js?v=16"></script>
 </body>
 </html>

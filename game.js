@@ -556,26 +556,26 @@
   }
 
   function scatter() {
-    var size = 19;
-    var x0 = 24 + size / 2, x1 = 76 - size / 2;
-    var y0 = 31 + size / 2, y1 = 69 - size / 2;
-    var min = size * 1.14;
+    var size = 18;
+    var x0 = 33, x1 = 67;
+    var y0 = 37, y1 = 63;
+    var min = 23.4;
     var spots = [];
     var guard = 0;
-    while (spots.length < 3 && guard < 400) {
+    while (spots.length < 3 && guard < 600) {
       guard++;
       var x = x0 + Math.random() * (x1 - x0);
       var y = y0 + Math.random() * (y1 - y0);
       var ok = spots.every(function (s) { return Math.hypot(s.x - x, s.y - y) >= min; });
-      if (ok) spots.push({ x: x, y: y, rot: Math.round(Math.random() * 58 - 29) });
+      if (ok) spots.push({ x: x, y: y, rot: Math.round(Math.random() * 54 - 27) });
     }
     if (spots.length < 3) {
       spots = [
-        { x: 33, y: 53, rot: -14 },
-        { x: 50, y: 41, rot: 5 },
-        { x: 67, y: 54, rot: 13 }
+        { x: 32, y: 54, rot: -14 },
+        { x: 50, y: 38, rot: 5 },
+        { x: 68, y: 54, rot: 13 }
       ];
-      spots.forEach(function (s) { s.rot = Math.round(Math.random() * 50 - 25); });
+      spots.forEach(function (s) { s.rot = Math.round(Math.random() * 44 - 22); });
     }
     return spots;
   }
@@ -586,7 +586,7 @@
       box.innerHTML = "";
       return;
     }
-    var size = 19;
+    var size = 18;
     box.innerHTML = state.dice.map(function (id, i) {
       var s = state.layout[i];
       var f = faceOf(id);

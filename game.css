@@ -1166,6 +1166,14 @@ body.grid .cell { outline: 2px dashed rgba(255, 40, 40, 0.85); }
   font-size: 15px;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
 }
+#home .home-online {
+  margin: 0 0 7px;
+  min-height: 40px;
+  padding: 0 18px;
+  border-radius: 999px;
+  font-size: 14px;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);
+}
 
 /* Player seats around the table */
 .seats {
@@ -1252,6 +1260,17 @@ body.grid .cell { outline: 2px dashed rgba(255, 40, 40, 0.85); }
   margin-left: 4px;
   vertical-align: 1px;
 }
+.you {
+  font-style: normal;
+  font-size: 9px;
+  letter-spacing: 0.04em;
+  background: #dff3e3;
+  color: #22613a;
+  border-radius: 999px;
+  padding: 1px 5px;
+  margin-left: 4px;
+  vertical-align: 1px;
+}
 .seat-coins {
   display: flex;
   align-items: center;
@@ -1322,6 +1341,36 @@ body.grid .cell { outline: 2px dashed rgba(255, 40, 40, 0.85); }
   0%, 100% { opacity: 1; box-shadow: 0 0 0 0 rgba(255, 90, 90, 0.55); }
   50% { opacity: 0.55; box-shadow: 0 0 0 6px rgba(255, 90, 90, 0); }
 }
+.join-bar {
+  position: fixed;
+  top: calc(58px + env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 36;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100vw - 24px);
+  padding: 8px 10px 8px 14px;
+  border-radius: 999px;
+  background: rgba(251, 246, 236, 0.97);
+  border: 1px solid rgba(176, 128, 48, 0.5);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.28);
+  color: #5a2a12;
+  font: 600 13px/1.2 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+.join-bar[hidden] { display: none; }
+.join-bar b { color: #8f1c16; }
+.join-bar button {
+  border: 0;
+  border-radius: 999px;
+  min-height: 32px;
+  padding: 0 13px;
+  font: 700 12px/1 inherit;
+  cursor: pointer;
+}
+#joinYes { background: #b3261e; color: #fff; }
+#joinNo { background: #f3e6d0; color: #5a2a12; }
 
 .dish-hit {
   position: absolute;

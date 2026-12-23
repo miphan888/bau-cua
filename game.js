@@ -103,7 +103,9 @@
     }
   }
   function save() {
+    if (ONLINE.active && !ONLINE.host) return;
     try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {}
+    if (ONLINE.host) onlineScheduleState();
   }
 
   function show(id) {
@@ -112,6 +114,7 @@
     });
     syncRotate();
     updateCallBtn();
+    if (id === "home" && !ONLINE.active && !ONLINE.host && !ONLINE.claiming) onlineProbe();
   }
   function toast(msg) {
     var el = $("toast");
@@ -390,12 +393,19 @@
   var ROOM = {
     code: "", on: false, host: false, peer: null, conn: null, conns: [],
     clientId: "", seen: {}, retry: null, audio: null, unlocked: false,
-    status: "off", joinFails: 0,
+    status: "off", joinFails: 0, claimOnly: false,
     call: {
       on: false, ready: false, connected: false, ctx: null, local: null, localSrc: null,
       calls: [], mixes: {}, guestSrc: {}, remoteSrc: null, retry: null, callTimer: null,
       fakeCtx: null, fakeOsc: null
     }
+  };
+  var LIVE_CODE = "LIVE";
+  var GUEST_KEY = "baucua_guest_name";
+  var ONLINE = {
+    game: false, host: false, active: false, me: null, peers: {}, requests: [],
+    probePeer: null, probeConn: null, available: false, pending: false,
+    retry: null, stateTimer: null, stopping: false, claiming: false, autoPrompted: false
   };
   var vnToastTimer = 0;
 
@@ -422,12 +432,18 @@
     var txt = $("vnRoomTxt");
     var btn = $("vnRoomBtn");
     if (!txt || !btn) return;
-    if (ROOM.on) {
-      txt.textContent = "Phòng " + ROOM.code + (ROOM.status === "on" ? (ROOM.host ? " · chủ phòng" : " · đang nghe") : " · đang kết nối");
-      btn.textContent = "Tắt";
+    if (ONLINE.game) {
+      txt.textContent = ROOM.on ? (ROOM.status === "on" ? "Phòng game · đang bật" : "Phòng game · đang kết nối") : "Phòng game · chưa bật";
+      btn.hidden = true;
     } else {
-      txt.textContent = "Chưa bật phòng thoại";
-      btn.textContent = "Bật";
+      btn.hidden = false;
+      if (ROOM.on) {
+        txt.textContent = "Phòng " + ROOM.code + (ROOM.status === "on" ? (ROOM.host ? " · chủ phòng" : " · đang nghe") : " · đang kết nối");
+        btn.textContent = "Tắt";
+      } else {
+        txt.textContent = "Chưa bật phòng thoại";
+        btn.textContent = "Bật";
+      }
     }
     updateCallBtn();
   }
@@ -479,6 +495,10 @@
   }
 
   function roomOff(silent) {
+    if (ONLINE.game && (ONLINE.host || ONLINE.active) && !ONLINE.stopping) {
+      toast("Đang chơi online — rời game để tắt phòng");
+      return;
+    }
     ROOM.on = false;
     ROOM.host = false;
     ROOM.status = "off";
@@ -539,6 +559,13 @@
       if (ROOM.peer !== p || !ROOM.on) return;
       ROOM.host = true;
       ROOM.status = "on";
+      if (ROOM.claimOnly) {
+        ROOM.claimOnly = false;
+        ONLINE.claiming = false;
+        ONLINE.host = true;
+        ONLINE.game = true;
+        updateCallBtn();
+      }
       vnRenderRoom();
     });
     p.on("connection", function (conn) {
@@ -551,6 +578,7 @@
       if (err && err.type === "unavailable-id") {
         try { p.destroy(); } catch (e) {}
         if (ROOM.peer === p) ROOM.peer = null;
+        if (ROOM.claimOnly) { ROOM.claimOnly = false; onlineHostBusy(); return; }
         roomJoin();
         return;
       }
@@ -637,6 +665,9 @@
     conn.on("data", function (data) { roomHandle(data, conn); });
     conn.on("close", function () {
       ROOM.conns = ROOM.conns.filter(function (c) { return c !== conn; });
+      ONLINE.requests = ONLINE.requests.filter(function (r) { return r.peer !== conn.peer; });
+      if (ONLINE.requests.length) showJoinBar(); else hideJoinBar();
+      onlineDropPeer(conn.peer);
       callDropGuest(conn.peer);
       if (!ROOM.conns.length && ROOM.call.on) callStop(true);
       vnRenderRoom();
@@ -645,7 +676,13 @@
   }
 
   function roomHandle(data, src) {
-    if (!data || data.t !== "voice" || !data.id || !data.buf) return;
+    if (!data) return;
+    if (data.t === "join" || data.t === "gbet" || data.t === "gtake" || data.t === "leave" ||
+        data.t === "welcome" || data.t === "deny" || data.t === "gstate") {
+      onlineMessage(data, src);
+      return;
+    }
+    if (data.t !== "voice" || !data.id || !data.buf) return;
     if (data.buf.byteLength && data.buf.byteLength > 3 * 1024 * 1024) return;
     if (ROOM.seen[data.id]) return;
     ROOM.seen[data.id] = 1;
@@ -698,7 +735,13 @@
   function updateCallBtn() {
     var btn = $("callBtn");
     if (!btn) return;
-    var has = ROOM.on && (ROOM.host ? ROOM.conns.length > 0 : !!(ROOM.conn && ROOM.conn.open));
+    var has;
+    if (ONLINE.game) {
+      if (ONLINE.host) has = ROOM.on && Object.keys(ONLINE.peers).length > 0;
+      else has = ROOM.on && ONLINE.active && !!(ROOM.conn && ROOM.conn.open);
+    } else {
+      has = ROOM.on && (ROOM.host ? ROOM.conns.length > 0 : !!(ROOM.conn && ROOM.conn.open));
+    }
     btn.hidden = !has;
     btn.classList.toggle("on", !!ROOM.call.on);
     btn.classList.toggle("calling", !!ROOM.call.on && !ROOM.call.connected && !ROOM.host);
@@ -868,6 +911,7 @@
       try { call.close(); } catch (e) {}
       return;
     }
+    if (ONLINE.game && ONLINE.host && !ONLINE.peers[call.peer]) { try { call.close(); } catch (e) {} return; }
     var known = ROOM.conns.some(function (c) { return c.peer === call.peer && c.open; });
     if (!known) { try { call.close(); } catch (e) {} return; }
     var mix = callMix(call.peer);
@@ -939,6 +983,473 @@
     ROOM.call.calls = ROOM.call.calls.filter(function (c) { return c.peer !== peer; });
     Object.keys(ROOM.call.mixes).forEach(function (id) { rebuildMix(id); });
     updateCallBtn();
+  }
+
+  function onlineStateCopy() {
+    var copy;
+    try { copy = JSON.parse(JSON.stringify(state)); } catch (e) { return null; }
+    delete copy._pop;
+    delete copy._payout;
+    delete copy._showOld;
+    delete copy._usedForce;
+    return copy;
+  }
+
+  function onlineConnFor(peer) {
+    for (var i = 0; i < ROOM.conns.length; i++) {
+      if (ROOM.conns[i].peer === peer) return ROOM.conns[i];
+    }
+    return null;
+  }
+
+  function onlineScheduleState() {
+    clearTimeout(ONLINE.stateTimer);
+    ONLINE.stateTimer = setTimeout(onlineBroadcast, 70);
+  }
+
+  function onlineBroadcast() {
+    if (!ONLINE.host || !ROOM.on) return;
+    var copy = onlineStateCopy();
+    if (!copy) return;
+    Object.keys(ONLINE.peers).forEach(function (peer) {
+      var conn = onlineConnFor(peer);
+      if (!conn || !conn.open) return;
+      try { conn.send({ t: "gstate", state: copy }); } catch (e) {}
+    });
+  }
+
+  function onlineHostStart() {
+    if (ONLINE.active || ONLINE.host || ONLINE.claiming) return;
+    if (!window.Peer) return;
+    onlineProbeClose();
+    ONLINE.game = true;
+    ONLINE.host = false;
+    ONLINE.claiming = true;
+    ROOM.claimOnly = true;
+    var ok = roomOn(LIVE_CODE);
+    if (!ok) {
+      ONLINE.game = false;
+      ONLINE.claiming = false;
+      ROOM.claimOnly = false;
+    }
+    updateCallBtn();
+  }
+
+  function onlineHostBusy() {
+    ONLINE.claiming = false;
+    ONLINE.host = false;
+    ONLINE.game = false;
+    ROOM.claimOnly = false;
+    ONLINE.stopping = true;
+    roomOff(true);
+    ROOM.code = "";
+    ONLINE.stopping = false;
+    if (state && state.voiceRoom) state.voiceRoom.code = "";
+    save();
+    updateCallBtn();
+    openModal(
+      '<button class="close" type="button" data-close aria-label="Đóng">×</button>' +
+      "<h3>Đang có game khác mở</h3>" +
+      "<p>Một thiết bị khác đang giữ game trực tuyến. Bạn có thể vào game đó, hoặc chơi ngoại tuyến trên máy này.</p>" +
+      '<div class="setup-actions"><button type="button" class="btn-cream" data-close id="offlineGo">Chơi ngoại tuyến</button>' +
+      '<button type="button" class="btn-gold" id="joinOther">Vào game đó</button></div>'
+    );
+    $("offlineGo").onclick = function () { closeModal(); toast("Đang chơi ngoại tuyến"); };
+    $("joinOther").onclick = function () {
+      closeModal();
+      onlineProbe();
+      setTimeout(function () { if (ONLINE.available) openOnlineJoin(); else toast("Chưa thấy game — thử lại sau"); }, 1900);
+    };
+  }
+
+  function onlineHostStop(reason) {
+    if (!ONLINE.host && !ONLINE.game && !ONLINE.claiming) return;
+    ONLINE.stopping = true;
+    ONLINE.host = false;
+    ONLINE.game = false;
+    ONLINE.claiming = false;
+    ROOM.claimOnly = false;
+    ONLINE.peers = {};
+    ONLINE.requests = [];
+    hideJoinBar();
+    roomOff(true);
+    ROOM.code = "";
+    ONLINE.stopping = false;
+    if (state && state.voiceRoom) state.voiceRoom.code = "";
+    save();
+    updateCallBtn();
+    vnRenderRoom();
+    if (reason) toast(reason);
+  }
+
+  function onlineProbeClose() {
+    clearTimeout(ONLINE.retry);
+    ONLINE.retry = null;
+    ONLINE.pending = false;
+    if (ONLINE.probeConn) { try { ONLINE.probeConn.close(); } catch (e) {} }
+    if (ONLINE.probePeer) { try { ONLINE.probePeer.destroy(); } catch (e) {} }
+    ONLINE.probeConn = null;
+    ONLINE.probePeer = null;
+    ONLINE.available = false;
+    paintHome();
+  }
+
+  function onlineProbeRetry() {
+    if (ONLINE.active || ONLINE.host || ONLINE.claiming || ONLINE.pending) return;
+    clearTimeout(ONLINE.retry);
+    ONLINE.retry = setTimeout(function () {
+      if (!ONLINE.active && !ONLINE.host && !ONLINE.claiming && !ONLINE.pending) onlineProbe();
+    }, 6000);
+  }
+
+  function onlineProbe() {
+    if (ONLINE.active || ONLINE.host || ONLINE.claiming || ONLINE.pending) return;
+    if (!window.Peer) return;
+    onlineProbeClose();
+    var p;
+    try { p = new Peer(undefined, { debug: 1 }); } catch (e) { return; }
+    ONLINE.probePeer = p;
+    p.on("open", function () {
+      if (ONLINE.probePeer !== p) return;
+      var conn;
+      try { conn = p.connect(onlineLiveHostId(), { reliable: true, serialization: "binary" }); } catch (e) { onlineProbeRetry(); return; }
+      if (!conn) { onlineProbeRetry(); return; }
+      ONLINE.probeConn = conn;
+      conn.on("open", function () {
+        if (ONLINE.probeConn !== conn) return;
+        ONLINE.available = true;
+        clearTimeout(ONLINE.retry);
+        ONLINE.retry = null;
+        paintHome();
+      });
+      conn.on("data", function (data) { roomHandle(data, null); });
+      conn.on("close", function () {
+        if (ONLINE.active && ROOM.conn === conn) { onlineGuestQuit("Chủ game đã rời"); return; }
+        if (ONLINE.probeConn !== conn) return;
+        ONLINE.probeConn = null;
+        ONLINE.available = false;
+        paintHome();
+        if (!ONLINE.active && !ONLINE.pending) onlineProbeRetry();
+      });
+      conn.on("error", function () {});
+    });
+    p.on("error", function (err) {
+      if (ONLINE.active && ROOM.peer === p) { onlineGuestQuit("Mất kết nối game"); return; }
+      if (ONLINE.probePeer !== p) return;
+      if (err && err.type === "peer-unavailable") {
+        ONLINE.available = false;
+        try { p.destroy(); } catch (e) {}
+        if (ONLINE.probePeer === p) ONLINE.probePeer = null;
+        if (ONLINE.probeConn) { try { ONLINE.probeConn.close(); } catch (e) {} ONLINE.probeConn = null; }
+        paintHome();
+        onlineProbeRetry();
+      }
+    });
+    p.on("disconnected", function () {
+      if (ONLINE.probePeer !== p && ROOM.peer !== p) return;
+      try { p.reconnect(); } catch (e) {}
+    });
+  }
+
+  function onlineLiveHostId() { return "baucuaV1" + LIVE_CODE + "HOST"; }
+
+  function saveGuestName(name) {
+    try { localStorage.setItem(GUEST_KEY, name); } catch (e) {}
+  }
+
+  function openOnlineJoin() {
+    if (ONLINE.active) return;
+    if (!ONLINE.available || !ONLINE.probeConn || !ONLINE.probeConn.open) {
+      toast("Chưa thấy game đang mở");
+      onlineProbe();
+      return;
+    }
+    var last = "";
+    try { last = localStorage.getItem(GUEST_KEY) || ""; } catch (e) {}
+    openModal(
+      '<button class="close" type="button" data-close aria-label="Đóng">×</button>' +
+      "<h3>Tham gia game đang mở</h3>" +
+      "<p>Nhập tên của bạn. Chủ game sẽ thấy tên và đồng ý cho vào.</p>" +
+      '<input class="rename" id="guestName" maxlength="14" value="' + esc(last) + '" placeholder="Tên của bạn" autocomplete="off">' +
+      '<div class="setup-actions"><button type="button" class="btn-cream" data-close>Hủy</button>' +
+      '<button type="button" class="btn-gold" id="guestGo">Tham gia</button></div>'
+    );
+    var input = $("guestName");
+    if (!input) return;
+    input.focus();
+    input.select();
+    function go() {
+      var name = input.value.trim().slice(0, 14);
+      if (!name) { toast("Nhập tên để tham gia"); input.focus(); return; }
+      closeModal();
+      onlineGuestJoin(name);
+    }
+    $("guestGo").onclick = go;
+    input.onkeydown = function (e) { if (e.key === "Enter") { e.preventDefault(); go(); } };
+  }
+
+  function onlineGuestJoin(name) {
+    if (!ONLINE.probeConn || !ONLINE.probeConn.open) { toast("Chưa kết nối được game"); onlineProbe(); return; }
+    ONLINE.pending = true;
+    saveGuestName(name);
+    try { ONLINE.probeConn.send({ t: "join", name: name }); } catch (e) {
+      ONLINE.pending = false;
+      toast("Không gửi được yêu cầu");
+      return;
+    }
+    paintHome();
+    toast("Đang chờ chủ game đồng ý…");
+  }
+
+  function onlineApplyHostState(s) {
+    if (!s || !s.players) return;
+    var keep = {
+      fit: state.fit, voiceStyle: state.voiceStyle, voiceName: state.voiceName,
+      sound: state.sound, speak: state.speak
+    };
+    state = s;
+    if (keep.fit != null) state.fit = keep.fit;
+    if (keep.voiceStyle != null) state.voiceStyle = keep.voiceStyle;
+    if (keep.voiceName != null) state.voiceName = keep.voiceName;
+    if (keep.sound != null) state.sound = keep.sound;
+    if (keep.speak != null) state.speak = keep.speak;
+    state.voiceRoom = { code: LIVE_CODE };
+    paintTable();
+  }
+
+  function onlineGuestMessage(data) {
+    if (!data || !data.t) return;
+    if (data.t === "welcome") {
+      ONLINE.pending = false;
+      ONLINE.active = true;
+      ONLINE.host = false;
+      ONLINE.game = true;
+      ONLINE.me = data.playerId;
+      ONLINE.available = false;
+      clearTimeout(ONLINE.retry);
+      ONLINE.retry = null;
+      ROOM.peer = ONLINE.probePeer;
+      ROOM.conn = ONLINE.probeConn;
+      ROOM.conns = ONLINE.probeConn ? [ONLINE.probeConn] : [];
+      ROOM.code = LIVE_CODE;
+      ROOM.on = true;
+      ROOM.host = false;
+      ROOM.status = "on";
+      ROOM.clientId = uid();
+      ROOM.seen = {};
+      ONLINE.probePeer = null;
+      ONLINE.probeConn = null;
+      document.body.classList.add("guest-mode");
+      onlineApplyHostState(data.state);
+      show("table");
+      fitBoard();
+      paintTable();
+      saveGuestName(data.name || "");
+      updateCallBtn();
+      vnRenderRoom();
+      var me = playerById(ONLINE.me);
+      toast("Đã vào game" + (me ? " · " + me.name : ""));
+      return;
+    }
+    if (data.t === "deny") {
+      ONLINE.pending = false;
+      toast(data.reason || "Chủ game từ chối");
+      if (ROOM.conn) { try { ROOM.conn.close(); } catch (e) {} }
+      if (ONLINE.probeConn) { try { ONLINE.probeConn.close(); } catch (e) {} }
+      if (ONLINE.probePeer) { try { ONLINE.probePeer.destroy(); } catch (e) {} }
+      ONLINE.probePeer = null;
+      ONLINE.probeConn = null;
+      ROOM.conn = null;
+      ROOM.conns = [];
+      ROOM.on = false;
+      ROOM.status = "off";
+      ROOM.peer = null;
+      ONLINE.available = false;
+      if (state && state.voiceRoom) state.voiceRoom.code = "";
+      paintHome();
+      onlineProbe();
+      return;
+    }
+    if (data.t === "gstate") {
+      if (!ONLINE.active || ONLINE.host) return;
+      onlineApplyHostState(data.state);
+      return;
+    }
+  }
+
+  function onlineGuestQuit(reason) {
+    if (!ONLINE.active && !ONLINE.pending && !ONLINE.game) return;
+    var was = ONLINE.active || ONLINE.pending;
+    ONLINE.stopping = true;
+    ONLINE.active = false;
+    ONLINE.pending = false;
+    ONLINE.game = false;
+    ONLINE.host = false;
+    ONLINE.claiming = false;
+    ROOM.claimOnly = false;
+    ONLINE.me = null;
+    ONLINE.available = false;
+    ONLINE.requests = [];
+    document.body.classList.remove("guest-mode");
+    try { if (ROOM.conn && ROOM.conn.open) ROOM.conn.send({ t: "leave" }); } catch (e) {}
+    if (ROOM.on || ROOM.peer || ROOM.conn) roomOff(true);
+    onlineProbeClose();
+    ROOM.code = "";
+    ROOM.on = false;
+    ROOM.host = false;
+    ROOM.status = "off";
+    ROOM.conn = null;
+    ROOM.conns = [];
+    ROOM.peer = null;
+    ONLINE.stopping = false;
+    state = load() || fresh();
+    show("home");
+    paintHome();
+    updateCallBtn();
+    vnRenderRoom();
+    if (was && reason) toast(reason);
+    onlineProbe();
+  }
+
+  function onlineJoinRequest(conn, name) {
+    if (!ONLINE.host || !conn) return;
+    if (ONLINE.peers[conn.peer]) { sendWelcome(conn.peer); return; }
+    if (ONLINE.requests.some(function (r) { return r.peer === conn.peer; })) return;
+    var clean = String(name || "").trim().slice(0, 14) || "Khách";
+    ONLINE.requests.push({ peer: conn.peer, name: clean, conn: conn });
+    showJoinBar();
+  }
+
+  function showJoinBar() {
+    if (!ONLINE.host || !ONLINE.requests.length) { hideJoinBar(); return; }
+    var req = ONLINE.requests[0];
+    var bar = $("joinBar");
+    var nm = $("joinName");
+    if (!bar || !nm) return;
+    nm.textContent = req.name;
+    bar.hidden = false;
+    bar.classList.add("on");
+  }
+
+  function hideJoinBar() {
+    var bar = $("joinBar");
+    if (!bar) return;
+    bar.hidden = true;
+    bar.classList.remove("on");
+  }
+
+  function joinRespond(ok) {
+    var req = ONLINE.requests.shift();
+    if (!req) { hideJoinBar(); return; }
+    var conn = req.conn || onlineConnFor(req.peer);
+    if (!conn || !conn.open) {
+      if (ONLINE.requests.length) showJoinBar(); else hideJoinBar();
+      return;
+    }
+    var deny = function (why) {
+      try { if (conn && conn.open) conn.send({ t: "deny", reason: why }); } catch (e) {}
+      setTimeout(function () { try { if (conn) conn.close(); } catch (e) {} }, 400);
+      if (ONLINE.requests.length) showJoinBar(); else hideJoinBar();
+    };
+    if (!ok) { deny("Chủ game từ chối"); return; }
+    if (state.players.length >= 6) { deny("Bàn đã đủ 6 người"); return; }
+    var p = addGuestPlayer(req.name, req.peer);
+    if (!p) { deny("Không thêm được người chơi"); return; }
+    ONLINE.peers[req.peer] = p.id;
+    sendWelcome(req.peer);
+    paintTable();
+    save();
+    toast(p.name + " đã vào game");
+    updateCallBtn();
+    if (ONLINE.requests.length) showJoinBar(); else hideJoinBar();
+  }
+
+  function addGuestPlayer(name, peer) {
+    if (state.players.length >= 6) return null;
+    var clean = String(name || "").trim().slice(0, 14) || "Khách";
+    var lower = clean.toLowerCase();
+    for (var i = 0; i < state.players.length; i++) {
+      var q = state.players[i];
+      if (q.guest && q.name.toLowerCase() === lower && !q.online) {
+        q.online = true;
+        return q;
+      }
+    }
+    if (state.players.some(function (x) { return x.name.toLowerCase() === lower; })) {
+      var base = clean.slice(0, 11);
+      var n = 2;
+      while (n < 30 && state.players.some(function (x) { return x.name.toLowerCase() === (base + " " + n).toLowerCase(); })) n++;
+      clean = base + " " + n;
+    }
+    var p = blankPlayer(state.players.length);
+    p.name = clean;
+    p.coins = state.startCoins;
+    p.guest = true;
+    p.online = true;
+    state.players.push(p);
+    return p;
+  }
+
+  function sendWelcome(peer) {
+    var conn = onlineConnFor(peer);
+    var pid = ONLINE.peers[peer];
+    if (!conn || !conn.open || !pid) return;
+    var copy = onlineStateCopy();
+    var p = playerById(pid);
+    try { conn.send({ t: "welcome", playerId: pid, state: copy, name: p ? p.name : "" }); } catch (e) {}
+  }
+
+  function onlineDropPeer(peer) {
+    var pid = ONLINE.peers[peer];
+    if (!pid) return;
+    var p = playerById(pid);
+    if (p) p.online = false;
+    delete ONLINE.peers[peer];
+    updateCallBtn();
+  }
+
+  function onlineGuestBet(face) {
+    if (!ONLINE.active || ONLINE.host) return;
+    if (state.phase !== "bet" || animating) { toast("Chưa tới lúc đặt"); return; }
+    var me = playerById(ONLINE.me);
+    if (!me) return;
+    var idx = state.players.indexOf(me);
+    if (state.mode === "rotate" && idx === state.banker) { toast("Bạn đang làm cái"); return; }
+    if (!ROOM.conn || !ROOM.conn.open) { toast("Mất kết nối game"); return; }
+    try { ROOM.conn.send({ t: "gbet", face: face }); } catch (e) {}
+  }
+
+  function onlineGuestTake(face) {
+    if (!ONLINE.active || ONLINE.host) return;
+    if (state.phase !== "bet" || animating) return;
+    if (!ROOM.conn || !ROOM.conn.open) return;
+    try { ROOM.conn.send({ t: "gtake", face: face }); } catch (e) {}
+  }
+
+  function onlineApplyBet(peer, face) {
+    if (!ONLINE.host || !peer) return;
+    var pid = ONLINE.peers[peer];
+    if (!pid) return;
+    placeFor(pid, face);
+  }
+
+  function onlineApplyTake(peer, face) {
+    if (!ONLINE.host || !peer) return;
+    var pid = ONLINE.peers[peer];
+    if (!pid) return;
+    takeBack(pid, face, true);
+  }
+
+  function onlineMessage(data, src) {
+    var peer = src ? src.peer : null;
+    if (data.t === "join") { if (ONLINE.host) onlineJoinRequest(src, data.name); return; }
+    if (data.t === "gbet") { if (ONLINE.host) onlineApplyBet(peer, data.face); return; }
+    if (data.t === "gtake") { if (ONLINE.host) onlineApplyTake(peer, data.face); return; }
+    if (data.t === "leave") { if (ONLINE.host && peer) onlineDropPeer(peer); return; }
+    if (data.t === "welcome" || data.t === "deny" || data.t === "gstate") {
+      if (!ONLINE.host) onlineGuestMessage(data);
+      return;
+    }
   }
 
   function roomAutoPlay(note) {
@@ -1528,7 +2039,26 @@
     return '<button class="close" type="button" data-close>×</button><h3>Các ván đã chơi</h3><div class="hist">' + items + "</div>";
   }
 
+  function guestMenuHtml() {
+    var me = playerById(ONLINE.me);
+    return (
+      '<button class="close" type="button" data-close>×</button><h3>' + esc(me ? me.name : "Khách") + " · khách</h3>" +
+      '<div class="menu-list">' +
+      '<button type="button" data-act="voice-note">Tin nhắn thoại' + (VN.notes.length ? " · " + VN.notes.length : "") + "</button>" +
+      '<button type="button" data-act="sound">Âm thanh: ' + (state.sound ? "Bật" : "Tắt") + "</button>" +
+      '<button type="button" data-act="voice">Giọng đọc: ' + esc(voiceLabel()) + "</button>" +
+      '<button type="button" data-act="style">Kiểu đọc: ' + voiceStyleLabel() + "</button>" +
+      '<button type="button" data-act="full">Toàn màn hình</button>' +
+      '<button type="button" data-act="fit">Kiểu bàn: ' + (state.fit === "cover" ? "Tràn viền" : "Trọn bàn") + "</button>" +
+      '<button type="button" data-act="hist">Xem các ván</button>' +
+      '<button type="button" data-act="rules">Cách chơi</button>' +
+      '<button type="button" class="menu-danger" data-act="leave">Rời game</button>' +
+      "</div>"
+    );
+  }
+
   function menuHtml() {
+    if (ONLINE.active && !ONLINE.host) return guestMenuHtml();
     var p = activePlayer();
     var owed = debtTo(p.id);
     return (
@@ -1536,7 +2066,8 @@
       '<div class="menu-list">' +
       '<button type="button" data-act="join">Người mới tham gia</button>' +
       '<button type="button" data-act="voice-note">Tin nhắn thoại' + (VN.notes.length ? " · " + VN.notes.length : "") + "</button>" +
-      '<button type="button" data-act="room">Phòng thoại: ' + (ROOM.on ? "Đang bật · " + ROOM.code : "Tắt") + "</button>" +
+      (ONLINE.game ? "" : '<button type="button" data-act="room">Phòng thoại: ' + (ROOM.on ? "Đang bật · " + ROOM.code : "Tắt") + "</button>") +
+      '<button type="button" data-act="online">Chơi online: ' + (ONLINE.host ? "Đang bật · " + Object.keys(ONLINE.peers).length + " khách" : (ONLINE.claiming ? "Đang kết nối…" : "Bật")) + "</button>" +
       '<button type="button" data-act="bank">Đổi người làm cái</button>' +
       '<button type="button" data-act="borrow">Mượn xu</button>' +
       (owed ? '<button type="button" data-act="repay">Trả nợ cho ' + esc(p.name) + "</button>" : "") +
@@ -1606,6 +2137,8 @@
       fresh.classList.toggle("btn-gold", !saved);
       fresh.classList.toggle("btn-cream", !!saved);
     }
+    var online = $("btnOnline");
+    if (online) online.hidden = !(ONLINE.available && !ONLINE.active && !ONLINE.pending);
   }
 
   function paintSetup() {
@@ -1754,12 +2287,13 @@
       var owed = debtTo(p.id);
       var shown = state._showOld && state._showOld[p.id] != null ? state._showOld[p.id] : p.coins;
       var crown = banker ? '<i class="crown">CÁI</i>' : "";
+      var you = ONLINE.active && !ONLINE.host && p.id === ONLINE.me ? '<i class="you">BẠN</i>' : "";
       var debt = owed ? '<i class="seat-debt">nợ ' + owed + "</i>" : "";
       return (
         '<button type="button" class="seat s' + (i % 6) + (i === state.active ? " on" : "") + (banker ? " banker" : "") + '" data-who="' + i + '">' +
         '<img class="seat-av" src="' + seatSrc(p, i) + '" alt="" style="--c:' + COLORS[p.color] + '">' +
         '<span class="seat-body">' +
-        '<span class="seat-name">' + esc(p.name) + crown + "</span>" +
+        '<span class="seat-name">' + esc(p.name) + crown + you + "</span>" +
         '<span class="seat-coins"><i class="seat-coin"></i><b>' + shown + "</b>" + debt + "</span>" +
         "</span></button>"
       );
@@ -1840,6 +2374,7 @@
   }
 
   function selectPlayer(i) {
+    if (ONLINE.active && !ONLINE.host) { toast("Chỉ chủ game đổi người"); return; }
     if (state.phase !== "bet" || animating) return;
     if (isBankerIndex(i)) {
       toast(state.players[i].name + " đang làm cái, không đặt ván này");
@@ -1851,10 +2386,18 @@
   }
 
   function place(face) {
-    if (state.phase !== "bet" || animating) return;
+    if (ONLINE.active && !ONLINE.host) { onlineGuestBet(face); return; }
     var p = activePlayer();
     if (!p) return;
-    if (isBankerIndex(state.active)) {
+    placeFor(p.id, face);
+  }
+
+  function placeFor(id, face) {
+    if (state.phase !== "bet" || animating) return;
+    var p = playerById(id);
+    if (!p) return;
+    var idx = state.players.indexOf(p);
+    if (state.mode === "rotate" && idx === state.banker) {
       toast(p.name + " đang làm cái");
       return;
     }
@@ -1879,7 +2422,16 @@
     save();
   }
 
-  function takeBack(id, face) {
+  function takeBack(id, face, force) {
+    if (ONLINE.active && !ONLINE.host) {
+      if (id !== ONLINE.me) { toast("Chỉ bỏ đồng của mình"); return; }
+      onlineGuestTake(face);
+      return;
+    }
+    if (ONLINE.host && !force) {
+      var gp = playerById(id);
+      if (gp && gp.guest) { toast("Của " + gp.name + " — để họ tự bỏ"); return; }
+    }
     if (state.phase !== "bet" || animating) return;
     var p = playerById(id);
     if (!p) return;
@@ -1897,6 +2449,7 @@
   }
 
   function undo() {
+    if (ONLINE.active && !ONLINE.host) return;
     if (state.phase !== "bet" || animating) return;
     var last = state.log.pop();
     if (!last) { toast("Chưa có xu nào để hoàn"); return; }
@@ -1910,6 +2463,7 @@
   }
 
   function clearMine() {
+    if (ONLINE.active && !ONLINE.host) return;
     if (state.phase !== "bet" || animating) return;
     var p = activePlayer();
     var b = state.bets[p.id] || {};
@@ -1921,6 +2475,7 @@
   }
 
   function repeatLast() {
+    if (ONLINE.active && !ONLINE.host) return;
     if (state.phase !== "bet" || animating) return;
     var p = activePlayer();
     if (isBankerIndex(state.active)) { toast(p.name + " đang làm cái"); return; }
@@ -1967,6 +2522,7 @@
   }
 
   function beginRound(isFirst) {
+    if (ONLINE.active && !ONLINE.host) return;
     if (animating) return;
     animating = true;
     Snd.unlock();
@@ -2071,6 +2627,7 @@
   }
 
   function openBowl() {
+    if (ONLINE.active && !ONLINE.host) { toast("Chờ chủ game mở chén"); return; }
     if (animating || state._payout || state.phase !== "bet") return;
     if (!state.layout || state.layout.length < 3) state.layout = scatter();
     animating = true;
@@ -2123,6 +2680,7 @@
     }, reduceMotion ? 180 : 980);
   }
   function shake() {
+    if (ONLINE.active && !ONLINE.host) { toast("Chờ chủ game mở chén"); return; }
     if (animating || state._payout) return;
     if (state.phase === "reveal" || !state.dice || !state.dice.length) beginRound(state.round < 1);
     else openBowl();
@@ -2281,6 +2839,7 @@
     fitBoard();
     placePiles();
     beginRound(true);
+    onlineHostStart();
   }
 
   function openPickBank() {
@@ -2389,6 +2948,7 @@
     var t = e.target.closest("button");
     if (!t) return;
     if (t.id === "dishHit") {
+      if (ONLINE.active && !ONLINE.host) { toast("Chờ chủ game mở chén"); return; }
       Snd.unlock();
       if (state.phase === "reveal") {
         if (!state._payout && !animating) beginRound(false);
@@ -2413,6 +2973,13 @@
       if (act === "join") { closeModal(); openJoin(); }
       else if (act === "voice-note") { closeModal(); openVoice(); }
       else if (act === "room") { closeModal(); openRoomModal(); }
+      else if (act === "online") {
+        closeModal();
+        if (ONLINE.host) onlineHostStop("Đã tắt chơi online");
+        else if (ONLINE.claiming) toast("Đang kết nối…");
+        else onlineHostStart();
+      }
+      else if (act === "leave") { closeModal(); onlineGuestQuit("Đã rời game"); }
       else if (act === "bank") { closeModal(); openPickBank(); }
       else if (act === "borrow") { closeModal(); openBorrow(); }
       else if (act === "repay") { closeModal(); repay(state.active); }
@@ -2468,7 +3035,14 @@
       else if (act === "rules") openModal(rulesHtml());
       else if (act === "new") confirmNew();
       else if (act === "wipe") { closeModal(); openWipe(); }
-      else if (act === "home") { closeModal(); save(); show("home"); paintHome(); }
+      else if (act === "home") {
+        closeModal();
+        if (ONLINE.host) onlineHostStop();
+        save();
+        show("home");
+        paintHome();
+        onlineProbe();
+      }
     };
   }
 
@@ -2529,6 +3103,7 @@
       '<button type="button" class="btn-gold" id="yesNew">Chơi lại</button></div>'
     );
     $("yesNew").onclick = function () {
+      if (ONLINE.host) onlineHostStop();
       var keep = state.players.map(function (p, i) { return { name: p.name, color: p.color, seat: seatOf(p, i) }; });
       var sound = state.sound;
       var speak = state.speak;
@@ -2567,6 +3142,8 @@
   }
 
   function wipeAll() {
+    if (ONLINE.host) onlineHostStop();
+    if (ONLINE.active || ONLINE.pending) onlineGuestQuit("");
     try { localStorage.removeItem(KEY); } catch (e) {}
     closeVoice();
     roomOff(true);
@@ -2630,6 +3207,13 @@
     }
     var tableOn = $("table").classList.contains("on");
     if (!tableOn) return;
+    if (ONLINE.active && !ONLINE.host) {
+      var gn = Number(e.key);
+      if (gn >= 1 && gn <= 6) { e.preventDefault(); place(BOARD[gn - 1]); return; }
+      if (e.key === "Backspace") { e.preventDefault(); toast("Chỉ bỏ đồng của mình"); return; }
+      if (e.key === " " || e.key === "Enter") { e.preventDefault(); toast("Chờ chủ game mở chén"); return; }
+      return;
+    }
     var n = Number(e.key);
     if (n >= 1 && n <= 6) { place(BOARD[n - 1]); return; }
     if (e.key === "Backspace") { e.preventDefault(); undo(); }
@@ -2651,9 +3235,16 @@
     bindVoice();
     var callBtn = $("callBtn");
     if (callBtn) callBtn.onclick = callStart;
+    var onlineBtn = $("btnOnline");
+    if (onlineBtn) onlineBtn.onclick = openOnlineJoin;
+    var joinYes = $("joinYes");
+    if (joinYes) joinYes.onclick = function () { joinRespond(true); };
+    var joinNo = $("joinNo");
+    if (joinNo) joinNo.onclick = function () { joinRespond(false); };
     $("btnNew").onclick = function () {
       Snd.unlock();
       maybeImmersive();
+      onlineProbeClose();
       var savedNow = load();
       state = fresh();
       if (savedNow && savedNow.sound != null) state.sound = savedNow.sound;
@@ -2663,6 +3254,7 @@
     $("btnResume").onclick = function () {
       Snd.unlock();
       maybeImmersive();
+      onlineProbeClose();
       state = load() || fresh();
       state._payout = false;
       state._showOld = null;
@@ -2672,10 +3264,12 @@
       fitBoard();
       if (!state.dice || !state.dice.length || !state.layout || state.layout.length < 3) beginRound(true);
       else { paintTable(); save(); }
+      onlineHostStart();
     };
     $("btnJoin").onclick = function () {
       Snd.unlock();
       maybeImmersive();
+      onlineProbeClose();
       state = load() || fresh();
       state._payout = false;
       state._showOld = null;
@@ -2685,6 +3279,7 @@
       fitBoard();
       if (!state.dice || !state.dice.length || !state.layout || state.layout.length < 3) beginRound(true);
       else { paintTable(); save(); }
+      onlineHostStart();
       setTimeout(openJoin, 350);
     };
     $("table").addEventListener("click", onTableClick);
@@ -2692,6 +3287,7 @@
     window.addEventListener("orientationchange", function () { setTimeout(syncRotate, 200); });
     document.addEventListener("visibilitychange", function () {
       if (document.hidden || !ROOM.on) return;
+      if (ONLINE.active || ONLINE.pending) return;
       if (ROOM.host) {
         if (ROOM.peer && ROOM.peer.disconnected) { try { ROOM.peer.reconnect(); } catch (e) {} }
       } else if (!ROOM.conn || !ROOM.conn.open) {
@@ -2706,6 +3302,7 @@
     bootHomeFacesAndTicket();
     syncRotate();
     vnRenderRoom();
+    onlineProbe();
     window.BC = {
       state: function () { return state; },
       computePayout: computePayout,
@@ -2734,7 +3331,19 @@
         };
       },
       callStart: callStart,
-      callStop: function () { callStop(false); }
+      callStop: function () { callStop(false); },
+      online: function () {
+        return {
+          game: ONLINE.game, host: ONLINE.host, active: ONLINE.active, me: ONLINE.me,
+          peers: Object.keys(ONLINE.peers), requests: ONLINE.requests.length,
+          available: ONLINE.available, pending: ONLINE.pending,
+          players: state && state.players ? state.players.length : 0
+        };
+      },
+      onlineHostStart: onlineHostStart,
+      onlineHostStop: function () { onlineHostStop(""); },
+      onlineGuestQuit: function () { onlineGuestQuit(""); },
+      onlineProbe: onlineProbe
     };
   }
 

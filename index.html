@@ -12,10 +12,11 @@
 <link rel="icon" href="assets/icon-180.png">
 <link rel="apple-touch-icon" href="assets/icon-180.png">
 <title>Bầu Cua</title>
-<link rel="stylesheet" href="game.css?v=44">
+<link rel="stylesheet" href="game.css?v=45">
 </head>
 <body>
 <section id="home" class="screen on">
+  <button id="btnOnline" class="btn-gold home-online" type="button" hidden>Có game đang mở · Tham gia</button>
   <div class="home-actions">
     <button id="btnResume" class="btn-gold" type="button" hidden>Chơi tiếp</button>
     <button id="btnJoin" class="btn-cream" type="button" hidden>Tham gia</button>
@@ -49,6 +50,11 @@
     <span id="callTxt">Nói chuyện</span>
     <i class="call-dot"></i>
   </button>
+  <div class="join-bar" id="joinBar" hidden>
+    <span><b id="joinName">Khách</b> xin vào game</span>
+    <button type="button" id="joinYes">Đồng ý</button>
+    <button type="button" id="joinNo">Từ chối</button>
+  </div>
   <div class="vn" id="vnPanel" hidden>
     <div class="vn-hd">
       <span>Tin nhắn thoại</span>
@@ -97,6 +103,6 @@
 <div id="toast" role="status"></div>
 <canvas id="fx"></canvas>
 <script src="assets/peerjs.min.js"></script>
-<script src="game.js?v=44"></script>
+<script src="game.js?v=45"></script>
 </body>
 </html>

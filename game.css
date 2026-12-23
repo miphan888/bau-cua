@@ -67,6 +67,16 @@ body {
   color: var(--cream);
   border: 1px solid rgba(255, 236, 196, 0.35);
 }
+.btn-danger {
+  background: #b3261e;
+  color: #fff7f5;
+  border: 1px solid #8f1c16;
+  box-shadow: 0 2px 0 #6f130f, 0 8px 16px rgba(0, 0, 0, 0.22);
+}
+.btn-danger:active { transform: translateY(1px); }
+.menu-list .menu-danger { color: #9f1d1d; background: #fff8f8; border-color: #efcaca; }
+.wipe-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
+.wipe-actions .btn-cream, .wipe-actions .btn-danger { min-height: 46px; padding: 0 18px; }
 
 /* Home */
 #home, #setup {

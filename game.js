@@ -1218,8 +1218,8 @@
     var m = $("modal");
     m.innerHTML = '<div class="sheet">' + html + "</div>";
     m.hidden = false;
-    var close = m.querySelector("[data-close]");
-    if (close) close.addEventListener("click", closeModal);
+    var closes = m.querySelectorAll("[data-close]");
+    for (var i = 0; i < closes.length; i++) closes[i].addEventListener("click", closeModal);
     m.onclick = function (e) { if (e.target === m) closeModal(); };
   }
   function closeModal() {
@@ -1295,6 +1295,7 @@
       '<button type="button" data-act="hist">Xem các ván</button>' +
       '<button type="button" data-act="rules">Cách chơi</button>' +
       '<button type="button" data-act="new">Ván mới từ đầu</button>' +
+      '<button type="button" class="menu-danger" data-act="wipe">Xóa toàn bộ game…</button>' +
       '<button type="button" data-act="home">Về trang đầu</button>' +
       "</div>"
     );
@@ -2205,6 +2206,7 @@
       } else if (act === "hist") openModal(historyHtml());
       else if (act === "rules") openModal(rulesHtml());
       else if (act === "new") confirmNew();
+      else if (act === "wipe") { closeModal(); openWipe(); }
       else if (act === "home") { closeModal(); save(); show("home"); paintHome(); }
     };
   }
@@ -2292,6 +2294,37 @@
       beginRound(true);
     };
   }
+  function openWipe() {
+    openModal(
+      '<button class="close" type="button" data-close aria-label="Đóng">×</button>' +
+      "<h3>Xóa toàn bộ game?</h3>" +
+      "<p>Toàn bộ người chơi, xu, lịch sử ván, phòng thoại và cài đặt trên máy này sẽ bị xóa. Không thể hoàn tác.</p>" +
+      '<div class="wipe-actions"><button type="button" class="btn-cream" data-close>Hủy</button>' +
+      '<button type="button" class="btn-danger" id="wipeGo">Xóa tất cả</button></div>'
+    );
+    $("wipeGo").onclick = wipeAll;
+  }
+
+  function wipeAll() {
+    try { localStorage.removeItem(KEY); } catch (e) {}
+    closeVoice();
+    roomOff(true);
+    VN.notes.forEach(function (n) { try { URL.revokeObjectURL(n.url); } catch (e) {} });
+    VN.notes = [];
+    VN.senderId = null;
+    ROOM.code = "";
+    ROOM.seen = {};
+    hideVoiceToast();
+    state = fresh();
+    state._usedForce = false;
+    state._payout = false;
+    closeModal();
+    show("home");
+    paintHome();
+    vnRenderRoom();
+    toast("Đã xóa toàn bộ game");
+  }
+
   function fitBoard() {
     var board = $("board");
     if (!board) return;

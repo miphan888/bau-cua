@@ -93,6 +93,7 @@
       data.players.forEach(function (p, i) { p.seat = seatOf(p, i); });
       if (!data.debts) data.debts = [];
       if (!data.layout) data.layout = [];
+      if (data.layout.length && data.layout[0].x == null) data.layout = [];
       return data;
     } catch (e) {
       return null;
@@ -375,7 +376,7 @@
       "<li>Mỗi người một màu và một túi xu. Xu này chỉ để chơi trong nhà.</li>" +
       "<li>Cả nhà thương lượng ai làm Cái. Bấm Làm cái trên tên người đó. Đổi khi muốn, trước lúc có xu trên bàn.</li>" +
       "<li>Cái lắc trước. Đĩa nằm giữa bàn, úp lại. Rồi mới đặt xu.</li>" +
-      "<li>Chạm tên, chọn xu, chạm linh vật. Xong thì bấm Mở.</li>" +
+      "<li>Mỗi lần chạm linh vật là thêm 1 đồng 1 đô, các đồng chồng lên nhau. Chạm đống đồng của mình để bớt 1 đồng. Xong thì bấm Mở.</li>" +
       "<li>Trùng 1 mặt: thắng đúng số xu đã đặt. Trùng 2: thắng gấp đôi. Trùng 3: thắng gấp ba. Không trùng: mất số xu đó.</li>" +
       "<li>Hết xu thì bấm Mượn xu, mượn của người khác. Có xu thì bấm Trả nợ.</li>" +
       "</ol>" +
@@ -494,17 +495,24 @@
       var n = counts[id] || 0;
       cell.classList.toggle("hot", n > 0 && state.phase === "reveal");
     });
+    state._pop = null;
   }
 
   function coinPile(p, face, amt) {
     var per = 8;
     var left = amt;
+    var pop = state._pop && state._pop.id === p.id && state._pop.face === face;
     var html = '<button type="button" class="pile" data-back="' + p.id + '" data-face="' + face + '" style="--c:' + COLORS[p.color] + '" aria-label="' + amt + '">';
     while (left > 0) {
       var n = left > per ? per : left;
       left -= n;
       html += '<span class="stack">';
-      for (var i = 0; i < n; i++) html += '<i class="usd"></i>';
+      for (var i = 0; i < n; i++) {
+        var x = (Math.random() * 3 - 1.5).toFixed(1);
+        var r = (Math.random() * 7 - 3.5).toFixed(1);
+        var last = pop && left === 0 && i === n - 1;
+        html += '<i class="usd' + (last ? " in" : "") + '" style="--x:' + x + 'px;--r:' + r + 'deg"></i>';
+      }
       html += "</span>";
     }
     return html + "</button>";
@@ -540,62 +548,56 @@
   }
 
   function paintTray() {
-    var chips = CHIPS.map(function (n) {
-      return '<button type="button" class="chip' + (state.chip === n ? " on" : "") + '" data-chip="' + n + '">' + n + "</button>";
-    }).join("");
     $("tray").innerHTML =
-      chips +
+      '<span class="unit"><i class="usd"></i><span><b>1 đô</b><small>mỗi lần chạm</small></span></span>' +
       '<button type="button" class="mini" id="undo">Hoàn</button>' +
       '<button type="button" class="mini" id="clearMine">Xóa</button>' +
       '<button type="button" class="mini" id="repeat">Giống</button>';
   }
 
   function scatter() {
+    var size = 19;
+    var x0 = 24 + size / 2, x1 = 76 - size / 2;
+    var y0 = 31 + size / 2, y1 = 69 - size / 2;
+    var min = size * 1.14;
     var spots = [];
     var guard = 0;
-    while (spots.length < 3 && guard < 80) {
+    while (spots.length < 3 && guard < 400) {
       guard++;
-      var u = 0.08 + Math.random() * 0.84;
-      var v = 0.08 + Math.random() * 0.84;
-      var rot = Math.round(Math.random() * 64 - 32);
-      var ok = spots.every(function (s) { return Math.hypot(s.u - u, s.v - v) > 0.36; });
-      if (ok) spots.push({ u: u, v: v, rot: rot });
+      var x = x0 + Math.random() * (x1 - x0);
+      var y = y0 + Math.random() * (y1 - y0);
+      var ok = spots.every(function (s) { return Math.hypot(s.x - x, s.y - y) >= min; });
+      if (ok) spots.push({ x: x, y: y, rot: Math.round(Math.random() * 58 - 29) });
     }
     if (spots.length < 3) {
-      return [
-        { u: 0.2, v: 0.7, rot: -20 },
-        { u: 0.5, v: 0.24, rot: 7 },
-        { u: 0.78, v: 0.62, rot: 18 }
+      spots = [
+        { x: 33, y: 53, rot: -14 },
+        { x: 50, y: 41, rot: 5 },
+        { x: 67, y: 54, rot: 13 }
       ];
+      spots.forEach(function (s) { s.rot = Math.round(Math.random() * 50 - 25); });
     }
     return spots;
-  }
-  function dieStyle(well, size, spot) {
-    var cx = well[0] + spot.u * (well[2] - well[0]);
-    var cy = well[1] + spot.v * (well[3] - well[1]);
-    return "left:" + (cx - size / 2) + "%;top:" + (cy - size / 2) + "%;width:" + size + "%;transform:rotate(" + spot.rot + "deg)";
   }
   function renderDice() {
     var box = $("dice");
     if (!box) return;
-    if (!state.dice || !state.dice.length || !state.layout || state.layout.length < 3) {
+    if (!state.dice || !state.dice.length || !state.layout || state.layout.length < 3 || state.layout[0].x == null) {
       box.innerHTML = "";
       return;
     }
-    var x0 = 24, y0 = 38, x1 = 76, y1 = 62, size = 13;
+    var size = 19;
     box.innerHTML = state.dice.map(function (id, i) {
       var s = state.layout[i];
-      var left = x0 + s.u * (x1 - x0 - size);
-      var top = y0 + s.v * (y1 - y0 - size);
       var f = faceOf(id);
-      return '<img src="' + f.die + '" alt="' + f.name + '" style="left:' + left + '%;top:' + top + '%;width:' + size + '%;transform:rotate(' + s.rot + 'deg)">';
+      return '<img src="' + f.die + '" alt="' + f.name + '" style="left:' + (s.x - size / 2) + '%;top:' + (s.y - size / 2) + '%;width:' + size + '%;transform:rotate(' + s.rot + 'deg)">';
     }).join("");
   }
   function paintStage() {
     var stage = $("stage");
     if (!stage) return;
     if (!animating) {
-      stage.classList.remove("shake", "lift", "open", "covered");
+      stage.classList.remove("shake", "opening", "open", "covered");
       stage.classList.add(state.phase === "reveal" ? "open" : "covered");
     }
     renderDice();
@@ -662,8 +664,8 @@
     var mineSum = Object.keys(mine).reduce(function (n, k) { return n + mine[k]; }, 0);
     var room = coverRoom();
     var extra = state.mode === "rotate" && isFinite(room) ? "  ·  cái còn trả " + Math.max(0, room) + " xu" : "";
-    if (mineSum) el.textContent = p.name + " đã đặt " + mineSum + ". Đặt thêm, hoặc bấm Mở." + extra;
-    else el.textContent = "Đĩa đã úp. " + p.name + " chọn xu, chạm linh vật." + extra;
+    if (mineSum) el.textContent = p.name + " đã đặt " + mineSum + " đô. Chạm thêm, hoặc bấm Mở." + extra;
+    else el.textContent = "Đĩa đã úp. " + p.name + " chạm linh vật để thêm 1 đô." + extra;
   }
 
   function paintTable() {
@@ -693,13 +695,13 @@
       toast(p.name + " đang làm cái");
       return;
     }
-    var amt = state.chip;
+    var amt = 1;
     if (p.coins < amt) {
       toast(p.name + " không đủ xu");
       return;
     }
     var room = coverRoom();
-    if (amt > room) {
+    if (room < amt) {
       toast(room > 0 ? "Nhà cái chỉ còn trả được " + room + " xu" : "Nhà cái không đủ xu để nhận cược này");
       return;
     }
@@ -707,8 +709,9 @@
     if (!state.bets[p.id]) state.bets[p.id] = {};
     state.bets[p.id][face] = (state.bets[p.id][face] || 0) + amt;
     state.log.push({ id: p.id, face: face, amt: amt });
+    state._pop = { id: p.id, face: face };
     Snd.click();
-    if (navigator.vibrate) navigator.vibrate(10);
+    if (navigator.vibrate) navigator.vibrate(8);
     paintTable();
     save();
   }
@@ -719,9 +722,12 @@
     if (!p) return;
     var amt = (state.bets[id] || {})[face] || 0;
     if (!amt) return;
-    p.coins += amt;
-    delete state.bets[id][face];
-    state.log = state.log.filter(function (e) { return !(e.id === id && e.face === face); });
+    p.coins += 1;
+    state.bets[id][face] = amt - 1;
+    if (state.bets[id][face] <= 0) delete state.bets[id][face];
+    for (var i = state.log.length - 1; i >= 0; i--) {
+      if (state.log[i].id === id && state.log[i].face === face) { state.log.splice(i, 1); break; }
+    }
     Snd.click();
     paintTable();
     save();
@@ -757,27 +763,16 @@
     if (isBankerIndex(state.active)) { toast(p.name + " đang làm cái"); return; }
     var prev = state.lastBets[p.id];
     if (!prev || !Object.keys(prev).length) { toast("Ván trước " + p.name + " chưa đặt"); return; }
-    var keepChip = state.chip;
     clearMine();
     var keys = Object.keys(prev);
     for (var i = 0; i < keys.length; i++) {
       var face = keys[i];
-      var left = prev[face];
-      while (left > 0) {
-        var step = CHIPS.slice().reverse().find(function (c) { return c <= left; }) || 1;
-        state.chip = step;
+      for (var k = 0; k < prev[face]; k++) {
         var before = p.coins;
         place(face);
-        if (p.coins === before) {
-          state.chip = keepChip;
-          toast("Không đặt hết được như ván trước");
-          paintTray();
-          return;
-        }
-        left -= step;
+        if (p.coins === before) { toast("Không đặt hết được như ván trước"); return; }
       }
     }
-    state.chip = keepChip;
     paintTray();
   }
 
@@ -839,7 +834,7 @@
     animating = true;
     renderDice();
     var stage = $("stage");
-    stage.className = "dish lift";
+    stage.className = "dish opening";
     Snd.clink();
     setTimeout(function () {
       var pack = applyResult(state.dice);

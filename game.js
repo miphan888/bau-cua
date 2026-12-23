@@ -300,22 +300,54 @@
     }
   };
 
+  function viVoices() {
+    if (!window.speechSynthesis) return [];
+    return (speechSynthesis.getVoices() || []).filter(function (v) { return /^vi/i.test(v.lang || ""); });
+  }
+
+  function pickViVoice() {
+    var vs = viVoices();
+    if (!vs.length) return null;
+    if (state.voiceName) {
+      for (var i = 0; i < vs.length; i++) if (vs[i].name === state.voiceName) return vs[i];
+    }
+    function score(v) {
+      var n = (v.name || "").toLowerCase();
+      var s = 0;
+      if (/hoaimy|hoài my|linh|mai|thảo|thao|lan|hương|huong|ngọc|ngoc|female|nữ|nu /.test(n)) s += 8;
+      if (/natural|neural|enhanced|premium/.test(n)) s += 4;
+      if (/google/.test(n)) s += 2;
+      if (/male|nam minh|minh\b|\ban\b/.test(n)) s -= 8;
+      if (v.localService) s += 1;
+      return s;
+    }
+    return vs.slice().sort(function (a, b) { return score(b) - score(a); })[0];
+  }
+
+  function say(phrase, force) {
+    if (!window.speechSynthesis) return;
+    if (!state.speak && !force) return;
+    var u = new SpeechSynthesisUtterance(phrase);
+    u.lang = "vi-VN";
+    u.rate = 0.92;
+    u.pitch = 1.06;
+    u.volume = 1;
+    var vi = pickViVoice();
+    if (!vi) return;
+    if (/male|nam minh|\ban\b/i.test(vi.name || "")) { u.pitch = 1.12; u.rate = 0.9; }
+    u.voice = vi;
+    speechSynthesis.cancel();
+    speechSynthesis.speak(u);
+  }
+
   function speak(dice) {
     if (!state.speak || !window.speechSynthesis) return;
-    var phrase = dice.map(function (id) { return faceOf(id).name; }).join(", ");
+    var names = dice.map(function (id) { return faceOf(id).name; });
     var counts = {};
     dice.forEach(function (id) { counts[id] = (counts[id] || 0) + 1; });
     var triple = Object.keys(counts).some(function (k) { return counts[k] === 3; });
-    if (triple) phrase = "Tam " + faceOf(dice[0]).name;
-    var u = new SpeechSynthesisUtterance(phrase);
-    u.lang = "vi-VN";
-    u.rate = 0.95;
-    var voices = speechSynthesis.getVoices();
-    var vi = voices.filter(function (v) { return /^vi/i.test(v.lang); })[0];
-    if (vi) u.voice = vi;
-    else return;
-    speechSynthesis.cancel();
-    speechSynthesis.speak(u);
+    var phrase = triple ? "Tam " + names[0] : "Kết quả: " + names.join(", ");
+    say(phrase, false);
   }
 
   function confetti() {
@@ -374,11 +406,11 @@
       '<div class="rule-faces">' + faces + "</div>" +
       "<ol>" +
       "<li>Mỗi người một màu và một túi xu. Xu này chỉ để chơi trong nhà.</li>" +
-      "<li>Cả nhà thương lượng ai làm Cái. Bấm Làm cái trên tên người đó. Đổi khi muốn, trước lúc có xu trên bàn.</li>" +
+      "<li>Cả nhà thương lượng ai làm Cái. Vào ⋯ → Đổi người làm cái, trước lúc có xu trên bàn.</li>" +
       "<li>Cái lắc trước. Đĩa nằm giữa bàn, úp lại. Rồi mới đặt xu.</li>" +
-      "<li>Mỗi lần chạm linh vật là thêm 1 đồng 1 đô, các đồng chồng lên nhau. Chạm đống đồng của mình để bớt 1 đồng. Xong thì bấm Mở.</li>" +
+      "<li>Mỗi lần chạm linh vật là thêm 1 đồng 1 đô, mỗi người một đống riêng. Chạm đống đồng của mình để bớt 1 đồng. Xong thì chạm vào cái tô để mở.</li>" +
       "<li>Trùng 1 mặt: thắng đúng số xu đã đặt. Trùng 2: thắng gấp đôi. Trùng 3: thắng gấp ba. Không trùng: mất số xu đó.</li>" +
-      "<li>Hết xu thì bấm Mượn xu, mượn của người khác. Có xu thì bấm Trả nợ.</li>" +
+      "<li>Hết xu thì vào ⋯ → Mượn xu. Có xu thì vào ⋯ → Trả nợ.</li>" +
       "</ol>" +
       "<p>Máy chọn mặt ngẫu nhiên, không thiên vị ai.</p>"
     );
@@ -415,6 +447,7 @@
       '<button type="button" data-act="clear">Xóa đồng của ' + esc(p.name) + "</button>" +
       '<button type="button" data-act="repeat">Đặt giống ván trước</button>' +
       '<button type="button" data-act="sound">Âm thanh: ' + (state.sound ? "Bật" : "Tắt") + "</button>" +
+      '<button type="button" data-act="voice">Giọng đọc: ' + esc(voiceLabel()) + "</button>" +
       '<button type="button" data-act="full">Toàn màn hình</button>' +
       '<button type="button" data-act="rename">Đổi tên ' + esc(p.name) + "</button>" +
       '<button type="button" data-act="gift">Cho ' + esc(p.name) + " thêm 50 xu</button>" +
@@ -427,6 +460,33 @@
       '<button type="button" data-act="home">Về trang đầu</button>' +
       "</div>"
     );
+  }
+
+  function voiceLabel() {
+    var v = pickViVoice();
+    if (!v) return "Tự động";
+    return (v.name || "").replace(/^Microsoft\s+|^Google\s+/i, "").replace(/\s*-\s*Vietnamese.*$/i, "");
+  }
+
+  function openVoicePicker() {
+    var vs = viVoices();
+    if (!vs.length) { toast("Máy chưa có giọng tiếng Việt"); return; }
+    openModal(
+      '<button class="close" type="button" data-close>×</button><h3>Giọng đọc</h3>' +
+      '<div class="menu-list">' +
+      '<button type="button" data-voice="-1">Tự động (ưu tiên giọng nữ)</button>' +
+      vs.map(function (v, i) { return '<button type="button" data-voice="' + i + '">' + esc(v.name) + "</button>"; }).join("") +
+      "</div>"
+    );
+    $("modal").querySelector(".menu-list").onclick = function (e) {
+      var b = e.target.closest("[data-voice]");
+      if (!b) return;
+      var i = Number(b.getAttribute("data-voice"));
+      state.voiceName = i >= 0 ? vs[i].name : "";
+      closeModal();
+      save();
+      say("Kết quả: Gà, Nai, Tôm", true);
+    };
   }
 
   function paintHome() {
@@ -603,10 +663,10 @@
   function paintTray() {}
 
   function scatter() {
-    var size = 36;
-    var x0 = 30, x1 = 70;
-    var y0 = 30, y1 = 64;
-    var min = 39;
+    var size = 29;
+    var x0 = 34, x1 = 66;
+    var y0 = 35, y1 = 63;
+    var min = 31;
     var spots = [];
     var guard = 0;
     while (spots.length < 3 && guard < 600) {
@@ -614,15 +674,15 @@
       var x = x0 + Math.random() * (x1 - x0);
       var y = y0 + Math.random() * (y1 - y0);
       var ok = spots.every(function (s) { return Math.hypot(s.x - x, s.y - y) >= min; });
-      if (ok) spots.push({ x: x, y: y, rot: Math.round(Math.random() * 36 - 18) });
+      if (ok) spots.push({ x: x, y: y, rot: Math.round(Math.random() * 30 - 15) });
     }
     if (spots.length < 3) {
       spots = [
-        { x: 30, y: 64, rot: -14 },
-        { x: 50, y: 30, rot: 5 },
-        { x: 70, y: 64, rot: 13 }
+        { x: 34, y: 63, rot: -12 },
+        { x: 50, y: 35, rot: 4 },
+        { x: 66, y: 63, rot: 11 }
       ];
-      spots.forEach(function (s) { s.rot = Math.round(Math.random() * 36 - 18); });
+      spots.forEach(function (s) { s.rot = Math.round(Math.random() * 30 - 15); });
     }
     return spots;
   }
@@ -635,7 +695,7 @@
         m = Math.min(m, Math.hypot(L[i].x - L[j].x, L[i].y - L[j].y));
       }
     }
-    return m >= 38;
+    return m >= 30;
   }
 
   function renderDice() {
@@ -645,7 +705,7 @@
       box.innerHTML = "";
       return;
     }
-    var size = 36;
+    var size = 29;
     box.innerHTML = state.dice.map(function (id, i) {
       var s = state.layout[i];
       var f = faceOf(id);
@@ -842,8 +902,9 @@
     }, delay);
   }
 
-  function flyCoins(from, to, n) {
-    var count = Math.min(n, 12);
+  function flyCoins(from, to, n, delay) {
+    var count = Math.min(n, 10);
+    var base = delay || 0;
     for (var k = 0; k < count; k++) {
       (function (k) {
         setTimeout(function () {
@@ -872,30 +933,33 @@
             }
           }
           requestAnimationFrame(step);
-        }, k * 55);
+        }, base + k * 40);
       })(k);
     }
   }
 
-  function flyPayout() {
+  function flyMatPayout(pack, mat) {
     var bnk = banker();
     var bi = bnk ? state.players.indexOf(bnk) : -1;
-    var from = bi >= 0 ? seatCenter(bi) : { x: window.innerWidth / 2, y: 40, el: null };
-    if (!from) return;
-    (state.result && state.result.rows || []).forEach(function (row) {
-      if (row.banker) return;
+    var house = { x: window.innerWidth / 2, y: 40, el: null };
+    var bnkSeat = bi >= 0 ? seatCenter(bi) : house;
+    if (!bnkSeat) return;
+    mat.forEach(function (m) {
       var idx = -1;
-      state.players.forEach(function (p, i) { if (p.id === row.id) idx = i; });
+      state.players.forEach(function (p, i) { if (p.id === m.id) idx = i; });
       if (idx < 0) return;
-      var to = seatCenter(idx);
-      if (!to) return;
-      var n = Math.abs(row.delta || 0);
+      var seat = seatCenter(idx);
+      if (!seat) return;
+      var hits = (pack.count && pack.count[m.face]) || 0;
+      var n = m.n || 0;
       if (!n) return;
-      if (row.delta > 0) {
-        flyCoins(from, to, n);
-        flashSeat(to.el, Math.min(n, 12) * 55 + 780);
+      if (hits) {
+        flyCoins(m, seat, n, 0);
+        var profit = n * hits;
+        flyCoins(bnkSeat, seat, profit, 240);
+        flashSeat(seat.el, 240 + Math.min(profit, 10) * 40 + 820);
       } else {
-        flyCoins(to, from, n);
+        flyCoins(m, bnkSeat, n, 0);
       }
     });
   }
@@ -913,6 +977,19 @@
     setTimeout(function () {
       var before = {};
       state.players.forEach(function (p) { before[p.id] = p.coins; });
+      var mat = [];
+      document.querySelectorAll(".cell .pile").forEach(function (el) {
+        var r = el.getBoundingClientRect();
+        var id = el.getAttribute("data-back");
+        var face = el.getAttribute("data-face");
+        mat.push({
+          id: id,
+          face: face,
+          n: ((state.bets[id] || {})[face] || 0),
+          x: r.left + r.width / 2,
+          y: r.top + r.height / 2
+        });
+      });
       var pack = applyResult(state.dice);
       state.phase = "reveal";
       state._showOld = before;
@@ -920,7 +997,8 @@
       animating = false;
       if (stage) stage.className = "dish open";
       paintTable();
-      flyPayout();
+      document.querySelectorAll(".toks").forEach(function (t) { t.innerHTML = ""; });
+      flyMatPayout(pack, mat);
       var won = pack.wins.some(function (w) { return w.paid > 0; });
       var triple = state.dice[0] === state.dice[1] && state.dice[1] === state.dice[2];
       if (triple || pack.wins.some(function (w) { return w.n === 3; })) { Snd.big(); confetti(); }
@@ -928,7 +1006,7 @@
       else Snd.lose();
       speak(state.dice);
       save();
-      var waitMs = reduceMotion ? 400 : 1600;
+      var waitMs = reduceMotion ? 400 : 1800;
       setTimeout(function () {
         state._showOld = null;
         state._payout = false;
@@ -1196,6 +1274,7 @@
         save();
         openMenu();
       } else if (act === "full") { closeModal(); goFull(); }
+      else if (act === "voice") { closeModal(); openVoicePicker(); }
       else if (act === "rename") openRename();
       else if (act === "gift") { closeModal(); gift(state.active, 50); }
       else if (act === "giftall") {

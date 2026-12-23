@@ -3128,7 +3128,7 @@
     );
     $("yesNew").onclick = function () {
       if (ONLINE.host) onlineHostStop();
-      var keep = state.players.map(function (p, i) { return { name: p.name, color: p.color, seat: seatOf(p, i) }; });
+      var keep = state.players.map(function (p, i) { return { name: p.name, color: p.color, seat: seatOf(p, i), guest: !!p.guest }; });
       var sound = state.sound;
       var speak = state.speak;
       var mode = state.mode;
@@ -3140,6 +3140,8 @@
         p.color = k.color;
         p.seat = k.seat;
         p.coins = start;
+        p.guest = !!k.guest;
+        p.online = false;
         return p;
       });
       state.sound = sound;

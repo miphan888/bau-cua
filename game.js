@@ -111,6 +111,7 @@
       s.classList.toggle("on", s.id === id);
     });
     syncRotate();
+    updateCallBtn();
   }
   function toast(msg) {
     var el = $("toast");
@@ -389,7 +390,12 @@
   var ROOM = {
     code: "", on: false, host: false, peer: null, conn: null, conns: [],
     clientId: "", seen: {}, retry: null, audio: null, unlocked: false,
-    status: "off", joinFails: 0
+    status: "off", joinFails: 0,
+    call: {
+      on: false, ready: false, connected: false, ctx: null, local: null, localSrc: null,
+      calls: [], mixes: {}, guestSrc: {}, remoteSrc: null, retry: null,
+      fakeCtx: null, fakeOsc: null
+    }
   };
   var vnToastTimer = 0;
 
@@ -423,6 +429,7 @@
       txt.textContent = "Chưa bật phòng thoại";
       btn.textContent = "Bật";
     }
+    updateCallBtn();
   }
 
   function roomSilentUrl() {
@@ -462,6 +469,7 @@
   }
 
   function roomDropPeer() {
+    callStop(true);
     if (ROOM.conn) { try { ROOM.conn.close(); } catch (e) {} }
     ROOM.conn = null;
     ROOM.conns.forEach(function (c) { try { c.close(); } catch (e) {} });
@@ -537,6 +545,7 @@
       if (ROOM.peer !== p || !ROOM.on) { try { conn.close(); } catch (e) {} return; }
       roomAccept(conn);
     });
+    p.on("call", function (call) { callHostIncoming(call); });
     p.on("error", function (err) {
       if (ROOM.peer !== p || !ROOM.on) return;
       if (err && err.type === "unavailable-id") {
@@ -611,6 +620,7 @@
       ROOM.conns = [];
       ROOM.status = "wait";
       vnRenderRoom();
+      callStop(true);
       roomRetryJoin();
     });
     conn.on("error", function () {});
@@ -627,6 +637,7 @@
     conn.on("data", function (data) { roomHandle(data, conn); });
     conn.on("close", function () {
       ROOM.conns = ROOM.conns.filter(function (c) { return c !== conn; });
+      callDropGuest(conn.peer);
       vnRenderRoom();
     });
     conn.on("error", function () {});
@@ -683,9 +694,234 @@
     roomAutoPlay(note);
   }
 
+  function updateCallBtn() {
+    var btn = $("callBtn");
+    if (!btn) return;
+    var has = ROOM.on && (ROOM.host ? ROOM.conns.length > 0 : !!(ROOM.conn && ROOM.conn.open));
+    btn.hidden = !has;
+    btn.classList.toggle("on", !!ROOM.call.on);
+    btn.classList.toggle("calling", !!ROOM.call.on && !ROOM.call.connected && !ROOM.host);
+    var txt = $("callTxt");
+    if (!txt) return;
+    if (!ROOM.call.on) txt.textContent = "Nói chuyện";
+    else if (ROOM.host || ROOM.call.connected) txt.textContent = "Đang nói";
+    else txt.textContent = "Đang gọi…";
+  }
+
+  function callStop(silent) {
+    var was = ROOM.call.on;
+    ROOM.call.on = false;
+    ROOM.call.ready = false;
+    ROOM.call.connected = false;
+    clearTimeout(ROOM.call.retry);
+    ROOM.call.retry = null;
+    ROOM.call.calls.forEach(function (c) { try { c.close(); } catch (e) {} });
+    ROOM.call.calls = [];
+    if (ROOM.call.local) {
+      ROOM.call.local.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
+      ROOM.call.local = null;
+    }
+    if (ROOM.call.fakeOsc) { try { ROOM.call.fakeOsc.stop(); } catch (e) {} ROOM.call.fakeOsc = null; }
+    if (ROOM.call.fakeCtx) { try { ROOM.call.fakeCtx.close(); } catch (e) {} ROOM.call.fakeCtx = null; }
+    if (ROOM.call.ctx) { try { ROOM.call.ctx.close(); } catch (e) {} ROOM.call.ctx = null; }
+    ROOM.call.localSrc = null;
+    ROOM.call.mixes = {};
+    ROOM.call.guestSrc = {};
+    ROOM.call.remoteSrc = null;
+    updateCallBtn();
+    if (was && !silent) toast("Đã tắt nói chuyện");
+  }
+
+  function callEnsureCtx() {
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!ROOM.call.ctx) ROOM.call.ctx = new AC();
+    if (ROOM.call.ctx.state === "suspended") ROOM.call.ctx.resume();
+    return ROOM.call.ctx;
+  }
+
+  function callMic() {
+    if (window.__FAKE_MIC) {
+      try {
+        var ctx = new AudioContext();
+        if (ctx.state === "suspended") ctx.resume();
+        var osc = ctx.createOscillator();
+        var dest = ctx.createMediaStreamDestination();
+        osc.type = "sine";
+        osc.frequency.value = 420 + Math.random() * 200;
+        osc.connect(dest);
+        osc.start();
+        ROOM.call.fakeCtx = ctx;
+        ROOM.call.fakeOsc = osc;
+        return Promise.resolve(dest.stream);
+      } catch (e) { return Promise.reject(e); }
+    }
+    return navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+    });
+  }
+
+  function callStart() {
+    if (!ROOM.on) { toast("Vào phòng thoại trước"); return; }
+    if (ROOM.call.on) { callStop(false); return; }
+    if (!window.__FAKE_MIC && (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia)) {
+      toast("Máy không hỗ trợ micro");
+      return;
+    }
+    ROOM.call.on = true;
+    ROOM.call.ready = false;
+    ROOM.call.connected = false;
+    ROOM.call.calls = [];
+    ROOM.call.mixes = {};
+    ROOM.call.guestSrc = {};
+    ROOM.call.remoteSrc = null;
+    ROOM.call.retry = null;
+    updateCallBtn();
+    vnStopAudio();
+    callEnsureCtx();
+    callMic().then(function (stream) {
+      if (!ROOM.call.on) {
+        stream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
+        return;
+      }
+      ROOM.call.local = stream;
+      if (ROOM.host) {
+        ROOM.call.localSrc = callEnsureCtx().createMediaStreamSource(stream);
+        ROOM.call.ready = true;
+        updateCallBtn();
+      } else {
+        callGuestConnect();
+      }
+    }).catch(function () {
+      callStop(true);
+      toast("Cần quyền micro để nói chuyện");
+    });
+  }
+
+  function callGuestRetry() {
+    if (!ROOM.call.on || ROOM.host) return;
+    clearTimeout(ROOM.call.retry);
+    ROOM.call.retry = setTimeout(function () {
+      if (ROOM.call.on && !ROOM.host) callGuestConnect();
+    }, 2500);
+    updateCallBtn();
+  }
+
+  function callGuestConnect() {
+    if (!ROOM.call.on || ROOM.host || !ROOM.call.local) return;
+    var p = ROOM.peer;
+    if (!p || !ROOM.conn || !ROOM.conn.open) { callGuestRetry(); return; }
+    ROOM.call.calls.forEach(function (c) { try { c.close(); } catch (e) {} });
+    ROOM.call.calls = [];
+    var call;
+    try { call = p.call(roomHostId(), ROOM.call.local); } catch (e) { callGuestRetry(); return; }
+    if (!call) { callGuestRetry(); return; }
+    ROOM.call.calls = [call];
+    call.on("stream", function (stream) {
+      if (!ROOM.call.on) return;
+      ROOM.call.connected = true;
+      var ctx = callEnsureCtx();
+      if (ROOM.call.remoteSrc) { try { ROOM.call.remoteSrc.disconnect(); } catch (e) {} }
+      ROOM.call.remoteSrc = ctx.createMediaStreamSource(stream);
+      ROOM.call.remoteSrc.connect(ctx.destination);
+      updateCallBtn();
+    });
+    call.on("close", function () {
+      if (!ROOM.call.on) return;
+      if (ROOM.call.connected) {
+        callStop(true);
+        toast("Cuộc nói chuyện đã kết thúc");
+      } else {
+        callGuestRetry();
+      }
+    });
+    call.on("error", function () {
+      if (!ROOM.call.on) return;
+      if (!ROOM.call.connected) callGuestRetry();
+    });
+    updateCallBtn();
+  }
+
+  function callHostIncoming(call) {
+    if (!ROOM.call.on || !ROOM.call.ready || !ROOM.call.ctx) {
+      try { call.close(); } catch (e) {}
+      return;
+    }
+    var known = ROOM.conns.some(function (c) { return c.peer === call.peer && c.open; });
+    if (!known) { try { call.close(); } catch (e) {} return; }
+    var mix = callMix(call.peer);
+    ROOM.call.calls.push(call);
+    try {
+      call.answer(mix.dest.stream);
+    } catch (e) {
+      try { call.close(); } catch (err) {}
+      callDropGuest(call.peer);
+      return;
+    }
+    call.on("stream", function (stream) { callAddGuest(call.peer, stream); });
+    call.on("close", function () { callDropGuest(call.peer); });
+    call.on("error", function () { callDropGuest(call.peer); });
+  }
+
+  function callMix(peer) {
+    var ctx = ROOM.call.ctx;
+    var m = ROOM.call.mixes[peer];
+    if (!m) {
+      m = { dest: ctx.createMediaStreamDestination(), conns: {} };
+      ROOM.call.mixes[peer] = m;
+    }
+    rebuildMix(peer);
+    return m;
+  }
+
+  function rebuildMix(peer) {
+    var m = ROOM.call.mixes[peer];
+    if (!m || !ROOM.call.ctx) return;
+    Object.keys(m.conns).forEach(function (k) {
+      try { m.conns[k].disconnect(m.dest); } catch (e) {}
+    });
+    m.conns = {};
+    if (ROOM.call.localSrc) {
+      ROOM.call.localSrc.connect(m.dest);
+      m.conns.local = ROOM.call.localSrc;
+    }
+    Object.keys(ROOM.call.guestSrc).forEach(function (gid) {
+      if (gid === peer) return;
+      ROOM.call.guestSrc[gid].connect(m.dest);
+      m.conns[gid] = ROOM.call.guestSrc[gid];
+    });
+  }
+
+  function callAddGuest(peer, stream) {
+    if (!ROOM.call.on || !ROOM.call.ctx) return;
+    if (ROOM.call.guestSrc[peer]) return;
+    var src = ROOM.call.ctx.createMediaStreamSource(stream);
+    ROOM.call.guestSrc[peer] = src;
+    src.connect(ROOM.call.ctx.destination);
+    Object.keys(ROOM.call.mixes).forEach(function (id) { rebuildMix(id); });
+    updateCallBtn();
+  }
+
+  function callDropGuest(peer) {
+    var src = ROOM.call.guestSrc[peer];
+    if (src) {
+      try { src.disconnect(); } catch (e) {}
+      delete ROOM.call.guestSrc[peer];
+    }
+    if (ROOM.call.mixes[peer]) {
+      try { ROOM.call.mixes[peer].dest.disconnect(); } catch (e) {}
+      delete ROOM.call.mixes[peer];
+    }
+    ROOM.call.calls.forEach(function (c) {
+      if (c.peer === peer) { try { c.close(); } catch (e) {} }
+    });
+    ROOM.call.calls = ROOM.call.calls.filter(function (c) { return c.peer !== peer; });
+    Object.keys(ROOM.call.mixes).forEach(function (id) { rebuildMix(id); });
+    updateCallBtn();
+  }
+
   function roomAutoPlay(note) {
     showVoiceToast(note);
-    vnPlayNote(note, true);
+    if (!ROOM.call.on) vnPlayNote(note, true);
   }
 
   function showVoiceToast(note) {
@@ -786,7 +1022,7 @@
     var html =
       '<button class="close" type="button" data-close aria-label="Đóng">×</button>' +
       "<h3>Phòng thoại</h3>" +
-      '<p class="pick-note">Cả nhà mở cùng một mã phòng để nghe nhau. Máy đầu tiên bật sẽ giữ phòng; các máy khác vào cùng mã. Âm thanh truyền trực tiếp giữa các máy (WebRTC), không lưu trên máy chủ. Nên dùng cùng Wi-Fi.</p>' +
+      '<p class="pick-note">Cả nhà mở cùng một mã phòng để nghe nhau. Máy đầu tiên bật sẽ giữ phòng; các máy khác vào cùng mã. Âm thanh truyền trực tiếp giữa các máy (WebRTC), không lưu trên máy chủ. Nên dùng cùng Wi-Fi. Khi có máy thứ hai trong phòng, nút <b>Nói chuyện</b> hiện ở giữa màn hình.</p>' +
       '<div class="room-code"><input id="roomCode" value="' + esc(code) + '" maxlength="6" autocapitalize="characters" autocomplete="off" spellcheck="false" aria-label="Mã phòng"' + (on ? " readonly" : "") + ">" +
       (on ? "" : '<button type="button" data-room="new">Mã mới</button>') + "</div>" +
       (on ? '<p class="pick-note">Đang nghe phòng <b>' + esc(ROOM.code) + "</b> · " + (ROOM.host ? "máy này giữ phòng" : "đang vào phòng của máy khác") + ". Chép mã gửi cho người khác.</p>" : "") +
@@ -958,6 +1194,7 @@
   }
 
   function vnToggle(id) {
+    if (ROOM.call.on) { toast("Đang nói chuyện — tắt trước khi nghe tin nhắn"); return; }
     var n = null;
     VN.notes.forEach(function (x) { if (x.id === id) n = x; });
     if (!n) return;
@@ -1023,6 +1260,7 @@
 
   function vnStart() {
     if (VN.rec) return;
+    if (ROOM.call.on) { toast("Đang nói chuyện — tắt trước khi gửi tin nhắn"); return; }
     if (!navigator.mediaDevices || !window.MediaRecorder) { toast("Máy không hỗ trợ ghi âm"); return; }
     navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
       VN.stream = stream;
@@ -2388,6 +2626,8 @@
     ROOM.code = roomSavedCode();
     bindSetup();
     bindVoice();
+    var callBtn = $("callBtn");
+    if (callBtn) callBtn.onclick = callStart;
     $("btnNew").onclick = function () {
       Snd.unlock();
       maybeImmersive();
@@ -2457,7 +2697,21 @@
       },
       roomPublish: roomPublish,
       roomOn: roomOn,
-      roomOff: roomOff
+      roomOff: roomOff,
+      call: function () {
+        return {
+          on: ROOM.call.on, ready: ROOM.call.ready, connected: ROOM.call.connected,
+          calls: ROOM.call.calls.length, mixes: Object.keys(ROOM.call.mixes),
+          guests: Object.keys(ROOM.call.guestSrc), local: !!ROOM.call.local,
+          remote: !!ROOM.call.remoteSrc,
+          mixConns: Object.keys(ROOM.call.mixes).reduce(function (o, id) {
+            o[id] = Object.keys(ROOM.call.mixes[id].conns || {});
+            return o;
+          }, {})
+        };
+      },
+      callStart: callStart,
+      callStop: function () { callStop(false); }
     };
   }
 

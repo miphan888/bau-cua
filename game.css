@@ -1289,6 +1289,40 @@ body.grid .cell { outline: 2px dashed rgba(255, 40, 40, 0.85); }
   line-height: 1;
 }
 
+.call-btn {
+  position: fixed;
+  top: calc(10px + env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 14;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 14px 0 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 226, 170, 0.45);
+  background: rgba(34, 9, 9, 0.6);
+  color: #ffeccb;
+  font: 700 13px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  letter-spacing: 0.01em;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.28);
+  backdrop-filter: blur(12px) saturate(1.1);
+  -webkit-backdrop-filter: blur(12px) saturate(1.1);
+  cursor: pointer;
+}
+.call-btn[hidden] { display: none; }
+.call-btn .call-ico { width: 18px; height: 18px; fill: currentColor; flex: 0 0 auto; }
+.call-btn .call-dot { width: 8px; height: 8px; border-radius: 50%; background: #ff5a5a; display: none; flex: 0 0 auto; }
+.call-btn.on { background: rgba(110, 21, 24, 0.9); border-color: rgba(255, 217, 138, 0.8); color: #fff4dc; }
+.call-btn.on .call-dot { display: block; animation: callPulse 1.3s ease-in-out infinite; }
+.call-btn.calling { opacity: 0.72; }
+.call-btn:active { transform: translateX(-50%) scale(0.97); }
+@keyframes callPulse {
+  0%, 100% { opacity: 1; box-shadow: 0 0 0 0 rgba(255, 90, 90, 0.55); }
+  50% { opacity: 0.55; box-shadow: 0 0 0 6px rgba(255, 90, 90, 0); }
+}
+
 .dish-hit {
   position: absolute;
   inset: 11%;

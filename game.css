@@ -906,6 +906,19 @@ body.grid .cell { outline: 2px dashed rgba(255, 40, 40, 0.85); }
 
 /* Absolute fullscreen board. The dish sits on the mat with no card. */
 #table { padding: 0; background: #140406; overflow: hidden; }
+#table::before {
+  content: "";
+  position: fixed;
+  inset: -60px;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(rgba(12, 2, 3, 0.55), rgba(12, 2, 3, 0.55)),
+    url("assets/board.jpg") center / cover no-repeat;
+  filter: blur(18px) brightness(0.72) saturate(1.05);
+  transform: scale(1.04);
+}
+#table.widescreen .board { box-shadow: 0 26px 70px rgba(0, 0, 0, 0.55); }
 #table.widescreen {
   background: radial-gradient(ellipse at 50% 50%, #3a0c10 0%, #1a0507 55%, #0d0203 100%);
 }

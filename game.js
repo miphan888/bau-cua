@@ -1780,8 +1780,23 @@
     var vw = window.innerWidth;
     var vh = window.innerHeight;
     var ia = 1248 / 832;
+    var phone = vh <= 560 && vw / vh > 1.65;
+    var table = $("table");
+    if (table) table.classList.toggle("widescreen", phone);
     var w, h, x, y;
-    if (vw / vh > ia) {
+    if (phone) {
+      if (vw / vh > ia) {
+        h = vh;
+        w = vh * ia;
+        x = (vw - w) / 2;
+        y = 0;
+      } else {
+        w = vw;
+        h = vw / ia;
+        x = 0;
+        y = (vh - h) / 2;
+      }
+    } else if (vw / vh > ia) {
       w = vw;
       h = vw / ia;
       x = 0;

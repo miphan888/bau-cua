@@ -906,6 +906,9 @@ body.grid .cell { outline: 2px dashed rgba(255, 40, 40, 0.85); }
 
 /* Absolute fullscreen board. The dish sits on the mat with no card. */
 #table { padding: 0; background: #140406; overflow: hidden; }
+#table.widescreen {
+  background: radial-gradient(ellipse at 50% 50%, #3a0c10 0%, #1a0507 55%, #0d0203 100%);
+}
 .felt {
   position: fixed;
   inset: 0;
@@ -1525,3 +1528,14 @@ body.grid .cell { outline: 2px dashed rgba(255, 40, 40, 0.85); }
 }
 .rot-actions { display: flex; justify-content: center; gap: 10px; flex-wrap: wrap; }
 .rot-actions button { min-height: 42px; padding: 0 20px; border-radius: 999px; font-size: 14px; }
+
+/* Short landscape phones: compact seats so the contained board stays readable */
+@media (max-height: 560px) and (orientation: landscape) {
+  .seat { width: 142px; gap: 6px; padding: 5px 8px 5px 5px; border-radius: 13px; }
+  .seat-av { width: 34px; height: 34px; box-shadow: 0 0 0 1px #fff, 0 0 0 3px var(--c, #c4a15a); }
+  .seat-name { font-size: 11.5px; }
+  .seat-coins { font-size: 15px; }
+  .seat-coin { width: 15px; height: 15px; }
+  .crown { font-size: 8px; padding: 1px 4px; }
+  .seat-debt { font-size: 9px; }
+}

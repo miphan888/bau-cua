@@ -22,6 +22,409 @@
   var faceById = {};
   FACES.forEach(function (f) { faceById[f.id] = f; });
 
+  /* ---------- Bilingual UI (Vietnamese by default, switch to English). Images stay Vietnamese. ---------- */
+  var LANG_KEY = "baucua_lang_v1";
+  var LANG = "vi";
+  try { var _lang0 = localStorage.getItem(LANG_KEY); if (_lang0 === "en" || _lang0 === "vi") LANG = _lang0; } catch (e) {}
+  var EN_FACE = { nai: "Deer", bau: "Gourd", ga: "Rooster", ca: "Fish", cua: "Crab", tom: "Shrimp" };
+
+  var EN = {
+    "Bầu Cua": "Bầu Cua",
+    "Chơi tiếp": "Continue",
+    "Ván mới": "New game",
+    "Tham gia": "Join",
+    "Có game đang mở · Tham gia": "Open game · Join",
+    "Tìm game đang mở": "Find an open game",
+    "Giữ để nói": "Hold to talk",
+    "Khách": "Guest",
+    "xin vào game": "wants to join",
+    "Đồng ý": "Accept",
+    "Từ chối": "Decline",
+    "Tin nhắn thoại": "Voice notes",
+    "Chưa bật phòng thoại": "Voice room off",
+    "Bật": "Start",
+    "Tắt": "Stop",
+    "Giữ để ghi âm · kéo lên để hủy": "Hold to record · slide up to cancel",
+    "Kéo lên để hủy": "Slide up to cancel",
+    "Thả để hủy": "Release to cancel",
+    "Tin nhắn chỉ lưu trong phiên chơi này.": "Notes are kept for this session only.",
+    "Xoay ngang để chơi": "Rotate to play",
+    "Bầu Cua cần màn hình ngang. Xoay điện thoại/tablet để chơi đúng bố cục.": "Bầu Cua needs a landscape screen. Rotate your phone or tablet for the right layout.",
+    "Android: nút Toàn màn hình sẽ khoá ngang. iPhone/iPad: Safari không cho web tự xoay — hãy xoay máy (nhớ tắt khoá xoay), hoặc Thêm vào Màn hình chính để mở như app.": "Android: the Fullscreen button locks landscape. iPhone/iPad: Safari cannot rotate the page for you — rotate the device (turn off rotation lock), or Add to Home Screen to open it like an app.",
+    "Toàn màn hình": "Fullscreen",
+    "Chơi dọc": "Play portrait",
+
+    "Ai cùng chơi?": "Who is playing?",
+    "Chạm biểu tượng để đổi. Mỗi người một màu.": "Tap an icon to change it. One colour per player.",
+    "+ Thêm người": "+ Add player",
+    "Xu bắt đầu": "Starting coins",
+    "Cách làm cái": "Banker mode",
+    "Cùng làm cái": "Rotating banker",
+    "Mỗi ván đổi một người lắc. Ai cũng được làm cái.": "The shaker changes each round. Everyone gets a turn.",
+    "Máy làm cái": "House banker",
+    "Cả nhà cùng đặt, máy trả thưởng. Hợp khi trẻ còn nhỏ.": "Everyone bets, the house pays. Good with small kids.",
+    "Quay lại": "Back",
+    "Bắt đầu": "Start",
+    "Đổi biểu tượng": "Change icon",
+    "Đổi màu": "Change colour",
+    "Xóa": "Remove",
+
+    "CÁI": "BANKER",
+    "BẠN": "YOU",
+    "Mở chén": "Open the bowl",
+    "Đóng": "Close",
+    "Phát": "Play",
+
+    "Bàn chơi": "Table",
+    "Người mới tham gia": "Add a player",
+    "Đổi người làm cái": "Change banker",
+    "Mượn xu": "Borrow coins",
+    "Hoàn đồng vừa đặt": "Undo last bet",
+    "Đặt giống ván trước": "Repeat last bet",
+    "Cho tất cả thêm 50 xu": "Give everyone 50 coins",
+    "Nhường cái": "Pass banker",
+    "Bật đọc kết quả": "Turn result reading on",
+    "Tắt đọc kết quả": "Turn result reading off",
+    "Xem các ván": "Match history",
+    "Cách chơi": "How to play",
+    "Ván mới từ đầu": "Restart from scratch",
+    "Xóa toàn bộ game…": "Erase the whole game…",
+    "Về trang đầu": "Back to home",
+    "Rời game": "Leave game",
+
+    "Giọng đọc": "Voice",
+    "Giọng vùng miền phụ thuộc giọng đã cài trên máy. Muốn Đà Nẵng, chọn giọng nữ miền Trung nếu có; kiểu đọc miền Trung chỉ đổi cách nói. Chạm một giọng để nghe thử.": "The accent depends on the voices installed on this device. For Da Nang, pick a central female voice if there is one; the Central style only changes the phrasing. Tap a voice to preview it.",
+    "Tự động (ưu tiên giọng nữ)": "Auto (female preferred)",
+    "Tự động": "Auto",
+    "Miền Tây nhẹ nhàng": "Gentle South",
+    "Miền Trung (Đà Nẵng)": "Central (Da Nang)",
+    "Tự nhiên": "Natural",
+    "Máy chưa có giọng tiếng Việt": "No Vietnamese voice on this device",
+
+    "Đang có game khác mở": "Another game is open",
+    "Một thiết bị khác đang giữ game trực tuyến. Bạn có thể vào game đó, hoặc chơi ngoại tuyến trên máy này.": "Another device is hosting the online game. You can join it, or play offline on this device.",
+    "Chơi ngoại tuyến": "Play offline",
+    "Vào game đó": "Join that game",
+    "Tham gia game đang mở": "Join the open game",
+    "Nhập tên của bạn để vào bàn. Không cần mã phòng.": "Enter your name to join. No room code needed.",
+    "Tên của bạn": "Your name",
+    "Hủy": "Cancel",
+
+    "Phòng thoại": "Voice room",
+    "Cả nhà mở cùng một mã phòng để nghe nhau. Máy đầu tiên bật sẽ giữ phòng; các máy khác vào cùng mã. Âm thanh truyền trực tiếp giữa các máy (WebRTC), không lưu trên máy chủ. Nên dùng cùng Wi-Fi.": "Everyone opens the same room code to hear each other. The first device keeps the room; the others join the same code. Audio goes directly between devices (WebRTC) and is not stored on a server. Use the same Wi-Fi.",
+    "Mã mới": "New code",
+    "Đang nghe phòng": "Listening to room",
+    "· máy này giữ phòng. Chép mã gửi cho người khác.": "· this device hosts. Copy the code and share it.",
+    "· đang vào phòng của máy khác. Chép mã gửi cho người khác.": "· joining another device's room. Copy the code and share it.",
+    "Tắt phòng": "Turn room off",
+    "Bật phòng thoại": "Start voice room",
+    "Chép mã": "Copy code",
+    "Chỉ chia sẻ âm thanh, chưa đồng bộ ván chơi. Nếu máy giữ phòng thoại thoát, bật lại phòng trên một máy. Trên iPhone, giữ trang mở để nghe tin mới.": "Audio only, the game itself is not synced. If the hosting device leaves, start the room again on another device. On iPhone, keep the page open to hear new notes.",
+    "Chỉ chia sẻ âm thanh, chưa đồng bộ ván chơi. Nếu máy giữ phòng thoát, bật lại phòng trên một máy. Trên iPhone, giữ trang mở để nghe tin mới.": "Audio only, the game itself is not synced. If the hosting device leaves, start the room again on another device. On iPhone, keep the page open to hear new notes.",
+
+    "Các ván đã chơi": "Match history",
+    "Chưa có ván nào.": "No rounds yet.",
+    "Chơi lại từ đầu?": "Start over?",
+    "Xu và các ván đã chơi sẽ về mức ban đầu.": "Coins and match history go back to the start.",
+    "Không": "No",
+    "Chơi lại": "Restart",
+    "Xóa toàn bộ game?": "Erase the whole game?",
+    "Toàn bộ người chơi, xu, lịch sử ván, phòng thoại và cài đặt trên máy này sẽ bị xóa. Không thể hoàn tác.": "Every player, coin, match history, voice room and setting on this device will be erased. This cannot be undone.",
+    "Xóa tất cả": "Erase all",
+    "Đổi tên": "Rename",
+    "Lưu": "Save",
+    "Ai làm cái?": "Who is the banker?",
+    "Chọn người cho mượn.": "Pick a lender.",
+
+    "Mỗi người một màu và một túi xu. Xu này chỉ để chơi trong nhà.": "Each player gets a colour and a purse of coins. The coins are only for playing at home.",
+    "Cả nhà thương lượng ai làm Cái. Vào ⋯ → Đổi người làm cái, trước lúc có xu trên bàn.": "The family agrees who is the Banker. Use ⋯ → Change banker before any coins are on the table.",
+    "Cái lắc trước. Đĩa nằm giữa bàn, úp lại. Rồi mới đặt xu.": "The Banker shakes first. The bowl sits in the middle, face down. Then everyone bets.",
+    "Mỗi lần chạm linh vật là thêm 1 đồng 1 đô, mỗi người một đống riêng. Chạm đống đồng của mình để bớt 1 đồng. Xong thì chạm vào cái tô để mở.": "Each tap on an animal adds one $1 coin; each player has their own pile. Tap your own pile to take one back. When done, tap the bowl to open it.",
+    "Trùng 1 mặt: thắng đúng số xu đã đặt. Trùng 2: thắng gấp đôi. Trùng 3: thắng gấp ba. Không trùng: mất số xu đó.": "One match pays 1× your bet. Two matches pay 2×. Three matches pay 3×. No match loses the bet.",
+    "Người mới vào giữa ván: vào ⋯ → Người mới tham gia, nhận đúng số xu ban đầu.": "Joining mid-game: use ⋯ → Add a player; they get the starting coins.",
+    "Muốn nhắn nhau: vào ⋯ → Tin nhắn thoại, giữ micro để ghi, kéo lên để hủy.": "To leave a message: ⋯ → Voice notes, hold the mic to record, slide up to cancel.",
+    "Hết xu thì vào ⋯ → Mượn xu. Có xu thì vào ⋯ → Trả nợ.": "Out of coins: ⋯ → Borrow coins. With coins: ⋯ → Repay.",
+    "Máy chọn mặt ngẫu nhiên, không thiên vị ai.": "The dice are random and never favour anyone.",
+
+    "Phòng game đang bật": "Game room on",
+    "Mã phòng": "Room code",
+    "Chưa có tin nhắn.": "No messages yet.",
+    "Giữ nút micro để gửi lời nhắn.": "Hold the mic button to send a note.",
+    "Đổi người gửi": "Change sender",
+    "Bấm để nghe": "Tap to listen",
+
+    "Đang chơi online — rời game để tắt phòng": "You are playing online — leave the game to turn the room off",
+    "Đã tắt phòng thoại": "Voice room off",
+    "Mã phòng cần ít nhất 4 ký tự": "Room code needs at least 4 characters",
+    "Chưa tải được kết nối phòng": "Could not load the room connection",
+    "Đã bật online · máy khác mở game để tham gia": "Online on · open the game on another device to join",
+    "Không kết nối được online — kiểm tra mạng": "Cannot connect online — check your network",
+    "Đã tắt nói chuyện": "Call ended",
+    "Vào phòng thoại trước": "Start the voice room first",
+    "Máy không hỗ trợ micro": "This device does not support a mic",
+    "Cần quyền micro để nói chuyện": "Microphone permission is needed to talk",
+    "Cuộc nói chuyện đã kết thúc": "The call has ended",
+    "Máy không hỗ trợ nói chuyện": "This device cannot make calls",
+    "Micro chưa thu được tiếng — kiểm tra quyền micro": "Mic is not picking up sound — check mic permission",
+    "Đã kết nối nhưng chưa nhận tiếng — kiểm tra âm lượng máy kia": "Connected but no audio — check the other device's volume",
+    "Chơi online để gửi tin nhắn thoại": "Play online to send voice notes",
+    "Máy không hỗ trợ ghi âm": "This device cannot record audio",
+    "Máy không ghi âm được": "Recording is not working on this device",
+    "Ghi âm bị lỗi": "Recording failed",
+    "Cần quyền micro để gửi tin nhắn thoại": "Microphone permission is needed to send a voice note",
+    "Giữ lâu hơn để nói": "Hold a little longer to talk",
+    "Chưa kết nối máy chủ game": "Not connected to the game server",
+    "Đoạn ghi quá dài — nói ngắn hơn": "Recording too long — keep it shorter",
+    "Đoạn ghi quá dài": "Recording too long",
+    "Đã gửi tin nhắn thoại": "Voice note sent",
+    "Không gửi được tin nhắn thoại": "Could not send the voice note",
+    "Chủ game không phản hồi": "The host is not responding",
+    "Đã có chủ game khác": "Another host is already running",
+    "Chủ game đã rời": "The host left",
+    "Đang bật online…": "Turning online on…",
+    "Đang chơi ngoại tuyến": "Playing offline",
+    "Chưa thấy game — thử lại sau": "No open game yet — try again",
+    "Đang kết nối máy chủ game…": "Connecting to the game server…",
+    "Chưa thấy game đang mở · nhờ máy chủ mở game trước": "No open game yet · ask the host to start one",
+    "Nhập tên để tham gia": "Enter a name to join",
+    "Chưa thấy game đang mở": "No open game yet",
+    "Chủ game không phản hồi · thử lại": "The host is not responding · try again",
+    "Đang vào game…": "Joining the game…",
+    "Chủ game từ chối": "The host declined",
+    "Chưa tới lúc đặt": "Not time to bet yet",
+    "Bạn đang làm cái": "You are the banker",
+    "Không đủ xu": "Not enough coins",
+    "Không có đồng nào ở ô này": "No coins on this square",
+    "Phòng chưa kết nối": "The room is not connected",
+    "Không gửi được lên phòng thoại": "Could not send to the voice room",
+    "Tin nhắn quá dài — ghi ngắn hơn": "Note too long — record less",
+    "Đang nói chuyện — tắt trước khi nghe tin nhắn": "On a call — end it before playing notes",
+    "Không phát được tin nhắn": "Could not play the note",
+    "Đang nói chuyện — tắt trước khi gửi tin nhắn": "On a call — end it before sending a note",
+    "Giữ nút micro để ghi": "Hold the mic button to record",
+    "Không ghi âm được trên máy này": "Cannot record on this device",
+    "Cần quyền micro để ghi âm": "Microphone permission is needed to record",
+    "Chỉ chủ game đổi người": "Only the host can switch players",
+    "Chỉ bỏ đồng của mình": "You can only remove your own coins",
+    "Chưa có xu nào để hoàn": "No coins to undo",
+    "Chờ chủ game mở chén": "Wait for the host to open the bowl",
+    "Cần ít nhất 1 người": "At least 1 player is needed",
+    "Cùng làm cái cần ít nhất 2 người": "Rotating banker needs at least 2 players",
+    "Xóa xu trên bàn trước khi đổi cái": "Clear the coins on the table before changing banker",
+    "Chỉ chủ game đổi cái": "Only the host can change the banker",
+    "Không có ai còn xu để cho mượn": "No one has coins to lend",
+    "Chỉ chủ game trả nợ": "Only the host can repay debts",
+    "Đang kết nối…": "Connecting…",
+    "Trọn bàn: đủ nội dung, hai bên là viền bàn": "Fit: the whole board, with felt on the sides",
+    "Tràn viền: bàn phủ kín màn hình": "Fill: the board covers the screen",
+    "Mỗi người được thêm 50 xu": "Everyone got 50 coins",
+    "Nhường cái khi chưa ai đặt": "Pass the banker before anyone bets",
+    "Bàn đã đủ 6 người": "The table already has 6 players",
+    "Tên này đã có, chọn tên khác": "That name is taken — pick another",
+    "Đã xóa toàn bộ game": "The whole game was erased",
+    "Đã vào game": "Joined the game",
+    "Đã tắt chơi online": "Online turned off",
+    "Đã rời game": "Left the game",
+    "Chủ game đã thay đổi": "The host changed",
+    "Đang gửi…": "Sending…",
+    "Đang ghi…": "Recording…",
+  };
+
+  var EN_RE = [
+    [/^Bản (\d+)$/, "Version $1"],
+    [/^nợ (\d+)$/, "owes $1"],
+    [/^(\d+) xu$/, "$1 coins"],
+    [/^(.+) · (\d+) xu$/, "$1 · $2 coins"],
+    [/^(.+) · đang cái$/, "$1 · banker"],
+    [/^(.+) · khách$/, "$1 · guest"],
+    [/^(.+) · nữ$/, "$1 · female"],
+    [/^Tin nhắn thoại · (\d+:\d+)$/, "Voice note · $1"],
+    [/^Tin nhắn thoại · (\d+)$/, "Voice notes · $1"],
+    [/^Ván (\d+)$/, "Round $1"],
+    [/^Phòng (\S+) · chủ phòng$/, "Room $1 · hosting"],
+    [/^Phòng (\S+) · đang nghe$/, "Room $1 · listening"],
+    [/^Phòng (\S+) · đang kết nối$/, "Room $1 · connecting"],
+    [/^Phòng thoại: Đang bật · (.+)$/, "Voice room: On · $1"],
+    [/^Phòng thoại: Tắt$/, "Voice room: Off"],
+    [/^Chơi online: Đang bật · (\d+) khách$/, function (m) { return "Online: On · " + m[1] + (Number(m[1]) === 1 ? " guest" : " guests"); }],
+    [/^Chơi online: Đang kết nối…$/, "Online: Connecting…"],
+    [/^Chơi online: Bật$/, "Online: Off"],
+    [/^Chơi online: Tắt$/, "Online: Off"],
+    [/^Âm thanh: Bật$/, "Sound: On"],
+    [/^Âm thanh: Tắt$/, "Sound: Off"],
+    [/^Giọng đọc: (.+)$/, "Voice: $1"],
+    [/^Kiểu đọc: Miền Tây nhẹ nhàng$/, "Accent: Gentle South"],
+    [/^Kiểu đọc: Miền Trung \(Đà Nẵng\)$/, "Accent: Central (Da Nang)"],
+    [/^Kiểu đọc: Tự nhiên$/, "Accent: Natural"],
+    [/^Kiểu đọc: (.+)$/, "Accent: $1"],
+    [/^Kiểu bàn: Trọn bàn$/, "Table: Fit"],
+    [/^Kiểu bàn: Tràn viền$/, "Table: Fill"],
+    [/^Kiểu bàn: (.+)$/, "Table: $1"],
+    [/^Trả nợ cho (.+)$/, "Repay $1"],
+    [/^Xóa đồng của (.+)$/, "Clear $1's coins"],
+    [/^Đổi tên (.+)$/, "Rename $1"],
+    [/^Cho (.+) thêm 50 xu$/, "Give $1 50 coins"],
+    [/^(.+) mượn xu$/, "$1 borrows coins"],
+    [/^Mượn của (.+)$/, "Borrow from $1"],
+    [/^Hết (\d+)$/, "All $1"],
+    [/^Gửi: (.+)$/, "From: $1"],
+    [/^Đang ghi… (\d+:\d+)$/, "Recording… $1"],
+    [/^Đang ghi…$/, "Recording…"],
+    [/^Đã vào game · (.+)$/, "Joined · $1"],
+    [/^(.+) đã vào game$/, "$1 joined the game"],
+    [/^(.+) đang làm cái, không đặt ván này$/, "$1 is banker — sits this round out"],
+    [/^(.+) đang làm cái$/, "$1 is banker"],
+    [/^(.+) không đủ xu$/, "$1 is out of coins"],
+    [/^(.+) muốn nói chuyện(.*)$/, "$1 wants to talk$2"],
+    [/^Nhà cái chỉ còn trả được (\d+) xu$/, "The banker can only pay $1 coins"],
+    [/^Nhà cái không đủ xu để nhận cược này$/, "The banker does not have enough coins for this bet"],
+    [/^Của (.+) — để họ tự bỏ$/, "$1's coins — let them remove them"],
+    [/^Ván trước (.+) chưa đặt$/, "$1 did not bet last round"],
+    [/^Không đặt hết được như ván trước$/, "Cannot repeat the whole last bet"],
+    [/^(.+) được thêm (\d+) xu$/, "$1 got $2 coins"],
+    [/^(.+) làm cái$/, "$1 is banker"],
+    [/^(.+) mượn (\d+) xu của (.+)$/, "$1 borrowed $2 coins from $3"],
+    [/^(.+) chưa có xu để trả$/, "$1 has no coins to repay"],
+    [/^(.+) trả (\d+) xu cho (.+)$/, "$1 repaid $2 coins to $3"],
+    [/^(.+) trả (\d+) xu$/, "$1 repaid $2 coins"],
+    [/^(.+) đã tham gia với (\d+) xu$/, "$1 joined with $2 coins"],
+    [/^Nhập tên để vào bàn\. Bạn nhận (\d+) xu như mọi người\.$/, "Enter a name to join. You get $1 coins like everyone else."],
+    [/^Đã chép mã phòng (.+)$/, "Room code copied: $1"],
+    [/^Mã phòng: (.+)$/, "Room code: $1"],
+    [/^Đã bật phòng thoại (.+)$/, "Voice room on: $1"],
+    [/^Mã phòng cần ít nhất (\d+) ký tự$/, "Room code needs at least $1 characters"]
+  ];
+
+  function langKey(s) { return String(s == null ? "" : s).replace(/\s+/g, " ").trim(); }
+
+  function enOf(s) {
+    var k = langKey(s);
+    if (!k) return null;
+    if (Object.prototype.hasOwnProperty.call(EN, k)) return EN[k];
+    for (var i = 0; i < EN_RE.length; i++) {
+      var m = k.match(EN_RE[i][0]);
+      if (m) {
+        var rep = EN_RE[i][1];
+        if (typeof rep === "function") return rep(m);
+        return k.replace(EN_RE[i][0], rep);
+      }
+    }
+    return null;
+  }
+  function isEn() { return LANG === "en"; }
+  function enFace(id) { return EN_FACE[id] || (faceById[id] ? faceById[id].name : id); }
+
+  /* Translate the rendered DOM; originals are kept so switching back to VI is exact. */
+  var LANG_PEND = 0;
+  var LANG_OBS = null;
+  var LANG_OBS_CFG = { childList: true, subtree: true, characterData: true };
+
+  function langAttr(el, name, value) {
+    var key = "data-vi-" + name;
+    if (value === null) {
+      if (el.hasAttribute(key)) {
+        el.setAttribute(name, el.getAttribute(key));
+        el.removeAttribute(key);
+      }
+      return;
+    }
+    var raw = el.getAttribute(name);
+    var k = langKey(raw);
+    if (!k) return;
+    var en = enOf(k);
+    if (en == null) return;
+    if (!el.hasAttribute(key)) el.setAttribute(key, raw);
+    el.setAttribute(name, en);
+  }
+
+  function trWalk(root) {
+    if (!root) return;
+    var nodes = [];
+    try {
+      var w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+      var n;
+      while ((n = w.nextNode())) nodes.push(n);
+    } catch (e) { return; }
+    nodes.forEach(function (t) {
+      var p = t.parentNode;
+      if (!p) return;
+      var tag = (p.nodeName || "").toLowerCase();
+      if (tag === "script" || tag === "style" || tag === "textarea") return;
+      try { if (p.closest && p.closest("[data-no-i18n]")) return; } catch (e) {}
+      var raw = t.nodeValue;
+      var k = langKey(raw);
+      if (!k) return;
+      if (LANG === "en") {
+        var en = enOf(k);
+        if (en == null) return;
+        if (t.__vi == null) t.__vi = raw;
+        var lead = (raw.match(/^\s*/) || [""])[0];
+        var trail = (raw.match(/\s*$/) || [""])[0];
+        t.nodeValue = lead + en + trail;
+      } else if (t.__vi != null) {
+        t.nodeValue = t.__vi;
+        t.__vi = null;
+      }
+    });
+    var els = [];
+    try { els = root.querySelectorAll("[placeholder],[title],[aria-label]"); } catch (e) {}
+    Array.prototype.forEach.call(els, function (el) {
+      ["placeholder", "title", "aria-label"].forEach(function (a) {
+        if (!el.hasAttribute(a)) return;
+        langAttr(el, a, el.getAttribute(a));
+      });
+    });
+  }
+
+  function langApplyNow() {
+    if (LANG_OBS) LANG_OBS.disconnect();
+    try { trWalk(document.body); } catch (e) {}
+    if (LANG_OBS) LANG_OBS.observe(document.body, LANG_OBS_CFG);
+  }
+
+  function langSchedule() {
+    clearTimeout(LANG_PEND);
+    LANG_PEND = setTimeout(function () {
+      if (LANG !== "en") return;
+      langApplyNow();
+    }, 50);
+  }
+
+  try {
+    if (window.MutationObserver) {
+      LANG_OBS = new MutationObserver(function () {
+        if (LANG !== "en") return;
+        langSchedule();
+      });
+      LANG_OBS.observe(document.body, LANG_OBS_CFG);
+    }
+  } catch (e) {}
+
+  function paintLangChip() {
+    var b = $("langChip");
+    if (!b) return;
+    b.textContent = LANG === "en" ? "VI" : "EN";
+    b.setAttribute("aria-label", LANG === "en" ? "Chuyển sang tiếng Việt" : "Switch to English");
+    b.setAttribute("title", LANG === "en" ? "Tiếng Việt" : "English");
+  }
+
+  function setLang(next) {
+    next = next === "en" ? "en" : "vi";
+    if (next === LANG) return;
+    closeModal();
+    LANG = next;
+    try { localStorage.setItem(LANG_KEY, LANG); } catch (e) {}
+    document.documentElement.setAttribute("lang", LANG);
+    paintLangChip();
+    if ($("setup") && $("setup").classList.contains("on")) paintSetup();
+    if ($("table") && $("table").classList.contains("on")) { paintPlayers(); paintBets(); }
+    paintHome();
+    updateCallBtn();
+    langApplyNow();
+    toast(LANG === "en" ? "Language: English" : "Ngôn ngữ: Tiếng Việt");
+  }
+
+
   var state = null;
   var animating = false;
   var toastTimer = 0;
@@ -117,6 +520,7 @@
     if (id === "home" && !ONLINE.active && !ONLINE.host && !ONLINE.claiming) onlineProbe();
   }
   function toast(msg) {
+    if (LANG === "en") { var _en = enOf(msg); if (_en != null) msg = _en; }
     var el = $("toast");
     el.textContent = msg;
     el.classList.add("on");
@@ -408,7 +812,7 @@
     retry: null, stateTimer: null, stopping: false, claiming: false, autoPrompted: false,
     netToastAt: 0, hostId: null, transport: "mqtt", pendingTimer: null, pendingToken: null
   };
-  var GAME_VERSION = "59";
+  var GAME_VERSION = "65";
   var MQ_BROKER = "wss://broker.emqx.io:8084/mqtt";
   var MQ_BASE = "baucua/v2/live";
   try {
@@ -791,12 +1195,20 @@
     var has = ONLINE.game && (ONLINE.host ? Object.keys(ONLINE.peers).length > 0 : !!ONLINE.active);
     btn.hidden = !has;
     btn.classList.toggle("rec", !!CLIP.rec);
-    btn.setAttribute("aria-label", CLIP.rec ? "Đang ghi — thả để gửi" : "Giữ để nói");
+    btn.setAttribute("aria-label", LANG === "en"
+      ? (CLIP.rec ? "Recording — release to send" : "Hold to talk")
+      : (CLIP.rec ? "Đang ghi — thả để gửi" : "Giữ để nói"));
     var txt = $("callTxt");
     if (!txt) return;
-    if (CLIP.sending) txt.textContent = "Đang gửi…";
-    else if (CLIP.rec) txt.textContent = "Đang ghi… " + clipClock((Date.now() - CLIP.t0) / 1000);
-    else txt.textContent = "Giữ để nói";
+    if (LANG === "en") {
+      if (CLIP.sending) txt.textContent = "Sending…";
+      else if (CLIP.rec) txt.textContent = "Recording… " + clipClock((Date.now() - CLIP.t0) / 1000);
+      else txt.textContent = "Hold to talk";
+    } else {
+      if (CLIP.sending) txt.textContent = "Đang gửi…";
+      else if (CLIP.rec) txt.textContent = "Đang ghi… " + clipClock((Date.now() - CLIP.t0) / 1000);
+      else txt.textContent = "Giữ để nói";
+    }
   }
 
   function callStop(silent) {
@@ -1579,7 +1991,7 @@
       }
     }
     var txt = $("callTxt");
-    if (txt) txt.textContent = "Đang ghi… " + clipClock(sec);
+    if (txt) txt.textContent = (LANG === "en" ? "Recording… " : "Đang ghi… ") + clipClock(sec);
     if (sec * 1000 >= CLIP.maxMs) clipStop(false);
   }
 
@@ -2549,7 +2961,7 @@
     var html =
       '<button class="close" type="button" data-close aria-label="Đóng">×</button>' +
       "<h3>Phòng thoại</h3>" +
-      '<p class="pick-note">Cả nhà mở cùng một mã phòng để nghe nhau. Máy đầu tiên bật sẽ giữ phòng; các máy khác vào cùng mã. Âm thanh truyền trực tiếp giữa các máy (WebRTC), không lưu trên máy chủ. Nên dùng cùng Wi-Fi. Khi có máy thứ hai trong phòng, nút <b>Nói chuyện</b> hiện ở giữa màn hình.</p>' +
+      '<p class="pick-note">Cả nhà mở cùng một mã phòng để nghe nhau. Máy đầu tiên bật sẽ giữ phòng; các máy khác vào cùng mã. Âm thanh truyền trực tiếp giữa các máy (WebRTC), không lưu trên máy chủ. Nên dùng cùng Wi-Fi.</p>' +
       '<div class="room-code"><input id="roomCode" value="' + esc(code) + '" maxlength="6" autocapitalize="characters" autocomplete="off" spellcheck="false" aria-label="Mã phòng"' + (on ? " readonly" : "") + ">" +
       (on ? "" : '<button type="button" data-room="new">Mã mới</button>') + "</div>" +
       (on ? '<p class="pick-note">Đang nghe phòng <b>' + esc(ROOM.code) + "</b> · " + (ROOM.host ? "máy này giữ phòng" : "đang vào phòng của máy khác") + ". Chép mã gửi cho người khác.</p>" : "") +
@@ -2987,6 +3399,7 @@
     var closes = m.querySelectorAll("[data-close]");
     for (var i = 0; i < closes.length; i++) closes[i].addEventListener("click", closeModal);
     m.onclick = function (e) { if (e.target === m) closeModal(); };
+    if (LANG === "en") langApplyNow();
   }
   function closeModal() {
     $("modal").hidden = true;
@@ -2997,6 +3410,7 @@
     var faces = FACES.map(function (f) {
       return '<img src="' + f.face + '" alt="' + f.name + '">';
     }).join("");
+    if (LANG === "en") return rulesEnHtml(faces);
     return (
       '<button class="close" type="button" data-close aria-label="Đóng">×</button>' +
       "<h3>Cách chơi</h3>" +
@@ -3012,6 +3426,25 @@
       "<li>Hết xu thì vào ⋯ → Mượn xu. Có xu thì vào ⋯ → Trả nợ.</li>" +
       "</ol>" +
       "<p>Máy chọn mặt ngẫu nhiên, không thiên vị ai.</p>"
+    );
+  }
+
+  function rulesEnHtml(faces) {
+    return (
+      '<button class="close" type="button" data-close aria-label="Đóng">×</button>' +
+      "<h3>How to play</h3>" +
+      '<div class="rule-faces">' + faces + "</div>" +
+      "<ol>" +
+      "<li>Each player gets a colour and a purse of coins. The coins are only for playing at home.</li>" +
+      "<li>The family agrees who is the Banker. Use ⋯ → Change banker before any coins are on the table.</li>" +
+      "<li>The Banker shakes first. The bowl sits in the middle, face down. Then everyone bets.</li>" +
+      "<li>Each tap on an animal adds one $1 coin; each player has their own pile. Tap your own pile to take one back. When done, tap the bowl to open it.</li>" +
+      "<li>One match pays 1× your bet. Two matches pay 2×. Three matches pay 3×. No match loses the bet.</li>" +
+      "<li>Joining mid-game: use ⋯ → Add a player; they get the starting coins.</li>" +
+      "<li>To leave a message: ⋯ → Voice notes, hold the mic to record, slide up to cancel.</li>" +
+      "<li>Out of coins: ⋯ → Borrow coins. With coins: ⋯ → Repay.</li>" +
+      "</ol>" +
+      "<p>The dice are random and never favour anyone.</p>"
     );
   }
 
@@ -3046,6 +3479,7 @@
       '<button type="button" data-act="fit">Kiểu bàn: ' + (state.fit === "cover" ? "Tràn viền" : "Trọn bàn") + "</button>" +
       '<button type="button" data-act="hist">Xem các ván</button>' +
       '<button type="button" data-act="rules">Cách chơi</button>' +
+      '<button type="button" data-act="lang">' + (LANG === "en" ? "Language: Tiếng Việt" : "Ngôn ngữ: English") + "</button>" +
       '<button type="button" class="menu-danger" data-act="leave">Rời game</button>' +
       "</div>" +
       '<p class="menu-ver">Bản ' + GAME_VERSION + "</p>"
@@ -3081,6 +3515,7 @@
       '<button type="button" data-act="speak">' + (state.speak ? "Tắt" : "Bật") + " đọc kết quả</button>" +
       '<button type="button" data-act="hist">Xem các ván</button>' +
       '<button type="button" data-act="rules">Cách chơi</button>' +
+      '<button type="button" data-act="lang">' + (LANG === "en" ? "Language: Tiếng Việt" : "Ngôn ngữ: English") + "</button>" +
       '<button type="button" data-act="new">Ván mới từ đầu</button>' +
       '<button type="button" class="menu-danger" data-act="wipe">Xóa toàn bộ game…</button>' +
       '<button type="button" data-act="home">Về trang đầu</button>' +
@@ -3138,6 +3573,7 @@
       online.hidden = !(!ONLINE.active && !ONLINE.pending);
       online.textContent = ONLINE.available ? "Có game đang mở · Tham gia" : "Tìm game đang mở";
     }
+    if (LANG === "en") langApplyNow();
   }
 
   function paintSetup() {
@@ -3169,6 +3605,7 @@
       '<button type="button" class="btn-ghost" id="setupBack" style="color:#6e1c16;border-color:#e6d3ae;background:#fff">Quay lại</button>' +
       '<button type="button" class="btn-gold" id="setupGo">Bắt đầu</button>' +
       "</div>";
+    if (LANG === "en") langApplyNow();
   }
 
   function readNames() {
@@ -3298,6 +3735,7 @@
         "</span></button>"
       );
     }).join("");
+    if (LANG === "en") langApplyNow();
   }
 
   function paintTray() {}
@@ -4035,7 +4473,8 @@
         state.speak = !state.speak;
         save();
         openMenu();
-      } else if (act === "hist") openModal(historyHtml());
+      } else if (act === "lang") { closeModal(); setLang(LANG === "vi" ? "en" : "vi"); }
+      else if (act === "hist") openModal(historyHtml());
       else if (act === "rules") openModal(rulesHtml());
       else if (act === "new") confirmNew();
       else if (act === "wipe") { closeModal(); openWipe(); }
@@ -4243,6 +4682,10 @@
     ROOM.code = roomSavedCode();
     bindSetup();
     bindVoice();
+    var langChip = $("langChip");
+    if (langChip) langChip.onclick = function () { setLang(LANG === "vi" ? "en" : "vi"); };
+    paintLangChip();
+    document.documentElement.setAttribute("lang", LANG);
     var callBtn = $("callBtn");
     if (callBtn) {
       callBtn.addEventListener("pointerdown", function (e) {
@@ -4324,6 +4767,7 @@
     syncRotate();
     vnRenderRoom();
     onlineProbe();
+    if (LANG === "en") setTimeout(langApplyNow, 80);
     window.BC = {
       state: function () { return state; },
       computePayout: computePayout,
@@ -4390,6 +4834,20 @@
               return { connected: RTC.connected, pcs: out };
             },
       onlineProbe: onlineProbe,
+      lang: function () { return LANG; },
+      setLang: function (l) { setLang(l); },
+      viLeft: function () {
+        var out = [];
+        var w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null);
+        var n;
+        while ((n = w.nextNode())) {
+          var par = n.parentNode;
+          if (!par || /^(script|style)$/i.test(par.nodeName)) continue;
+          var txt = String(n.nodeValue || "").replace(/\s+/g, " ").trim();
+          if (txt && /[\u00C0-\u1EF9]/.test(txt) && txt.length < 200) out.push(txt);
+        }
+        return out;
+      },
       mq: function () {
         return {
           id: MQ.id, connected: MQ.connected, role: MQ.role, base: MQ_BASE,

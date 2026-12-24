@@ -1806,3 +1806,12 @@ body.grid .cell { outline: 2px dashed rgba(255, 40, 40, 0.85); }
 }
 .lang-chip:active { transform: scale(0.95); }
 
+
+/* Result emphasis: the plate and dice grow ~50% after the bowl opens. */
+.dish { transition: transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) 0.12s; }
+.dish.zoomed { transform: translate(-50%, -50%) scale(1.5); z-index: 20; }
+
+@media (prefers-reduced-motion: reduce) {
+  .dish { transition: none; }
+}
+

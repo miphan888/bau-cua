@@ -408,7 +408,7 @@
     retry: null, stateTimer: null, stopping: false, claiming: false, autoPrompted: false,
     netToastAt: 0, hostId: null, transport: "mqtt", pendingTimer: null, pendingToken: null
   };
-  var GAME_VERSION = "54";
+  var GAME_VERSION = "59";
   var MQ_BROKER = "wss://broker.emqx.io:8084/mqtt";
   var MQ_BASE = "baucua/v2/live";
   try {
@@ -788,23 +788,15 @@
   function updateCallBtn() {
     var btn = $("callBtn");
     if (!btn) return;
-    var has;
-    if (ONLINE.game) {
-      has = ONLINE.host ? Object.keys(ONLINE.peers).length > 0 : !!ONLINE.active;
-    } else {
-      has = ROOM.on && (ROOM.host ? ROOM.conns.length > 0 : !!(ROOM.conn && ROOM.conn.open));
-    }
-    var on = callIsOn();
-    var connected = callIsConnected();
+    var has = ONLINE.game && (ONLINE.host ? Object.keys(ONLINE.peers).length > 0 : !!ONLINE.active);
     btn.hidden = !has;
-    btn.classList.toggle("on", !!on);
-    btn.classList.toggle("calling", !!on && !connected && !ONLINE.host);
-    btn.setAttribute("aria-label", on ? "Tắt nói chuyện" : "Nói chuyện");
+    btn.classList.toggle("rec", !!CLIP.rec);
+    btn.setAttribute("aria-label", CLIP.rec ? "Đang ghi — thả để gửi" : "Giữ để nói");
     var txt = $("callTxt");
     if (!txt) return;
-    if (!on) txt.textContent = "Nói chuyện";
-    else if (connected || (ONLINE.host && RTC.on)) txt.textContent = "Đang nói";
-    else txt.textContent = "Đang gọi…";
+    if (CLIP.sending) txt.textContent = "Đang gửi…";
+    else if (CLIP.rec) txt.textContent = "Đang ghi… " + clipClock((Date.now() - CLIP.t0) / 1000);
+    else txt.textContent = "Giữ để nói";
   }
 
   function callStop(silent) {
@@ -1167,6 +1159,7 @@
 
   function rtcHostRoster() {
     if (!ONLINE.host) return;
+    if (!RTC.on && !Object.keys(RTC.onIds).length) return;
     var ids = [];
     if (RTC.on && RTC.local) ids.push(MQ.id);
     Object.keys(RTC.onIds).forEach(function (id) {
@@ -1477,6 +1470,291 @@
     RTC.lastRemAt = 0;
   }
 
+  var CLIP = {
+    want: false, starting: false, rec: false, cancel: false, mr: null, stream: null, chunks: [],
+    mime: "", t0: 0, timer: null, ac: null, an: null, buf: null, wave: [], barSeq: [],
+    sending: false, queue: [], cur: null, maxMs: 15000
+  };
+
+  function clipClock(sec) {
+    var s = Math.max(0, Math.round(sec));
+    return Math.floor(s / 60) + ":" + ("0" + (s % 60)).slice(-2);
+  }
+
+  function clipCanSend() {
+    return ONLINE.game && (ONLINE.host ? Object.keys(ONLINE.peers).length > 0 : !!ONLINE.active);
+  }
+
+  function clipPickMime() {
+    var types = ["audio/mp4;codecs=mp4a.40.2", "audio/mp4", "audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/ogg"];
+    for (var i = 0; i < types.length; i++) {
+      try {
+        if (!window.MediaRecorder || !MediaRecorder.isTypeSupported || MediaRecorder.isTypeSupported(types[i])) return types[i];
+      } catch (e) {}
+    }
+    return "";
+  }
+
+  function clipStart() {
+    if (CLIP.want || CLIP.rec || CLIP.sending) return;
+    if (!clipCanSend()) { toast("Chơi online để gửi tin nhắn thoại"); return; }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) {
+      toast("Máy không hỗ trợ ghi âm");
+      return;
+    }
+    CLIP.want = true;
+    CLIP.starting = true;
+    try { CLIP.ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { CLIP.ac = null; }
+    if (CLIP.ac && CLIP.ac.state === "suspended") CLIP.ac.resume();
+    updateCallBtn();
+    navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
+      .then(function (stream) {
+        if (!CLIP.want) {
+          stream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
+          clipCleanup();
+          return;
+        }
+        CLIP.stream = stream;
+        CLIP.chunks = [];
+        CLIP.mime = clipPickMime();
+        try {
+          CLIP.mr = CLIP.mime ? new MediaRecorder(stream, { mimeType: CLIP.mime }) : new MediaRecorder(stream);
+        } catch (e) {
+          CLIP.mr = null;
+        }
+        if (!CLIP.mr) {
+          toast("Máy không ghi âm được");
+          clipCleanup();
+          return;
+        }
+        CLIP.mime = CLIP.mr.mimeType || CLIP.mime || "audio/webm";
+        CLIP.mr.ondataavailable = function (e) { if (e.data && e.data.size) CLIP.chunks.push(e.data); };
+        CLIP.mr.onstop = function () { clipFinish(); };
+        CLIP.mr.onerror = function () { clipCleanup(); toast("Ghi âm bị lỗi"); };
+        try { CLIP.mr.start(120); } catch (e) { clipCleanup(); return; }
+        CLIP.rec = true;
+        CLIP.starting = false;
+        CLIP.t0 = Date.now();
+        CLIP.wave = [];
+        CLIP.barSeq = [];
+        if (CLIP.ac) {
+          try {
+            CLIP.an = CLIP.ac.createAnalyser();
+            CLIP.an.fftSize = 512;
+            CLIP.buf = new Float32Array(CLIP.an.fftSize);
+            CLIP.ac.createMediaStreamSource(stream).connect(CLIP.an);
+          } catch (e) { CLIP.an = null; }
+        }
+        clearInterval(CLIP.timer);
+        CLIP.timer = setInterval(clipTick, 140);
+        updateCallBtn();
+      })
+      .catch(function () {
+        CLIP.want = false;
+        clipCleanup();
+        toast("Cần quyền micro để gửi tin nhắn thoại");
+      });
+  }
+
+  function clipTick() {
+    if (!CLIP.rec) return;
+    var sec = (Date.now() - CLIP.t0) / 1000;
+    var lv = 0;
+    if (CLIP.an && CLIP.buf) {
+      try {
+        CLIP.an.getFloatTimeDomainData(CLIP.buf);
+        var sum = 0;
+        for (var i = 0; i < CLIP.buf.length; i++) sum += CLIP.buf[i] * CLIP.buf[i];
+        lv = Math.sqrt(sum / CLIP.buf.length);
+      } catch (e) {}
+    }
+    CLIP.wave.push(Math.round(Math.min(1, lv * 6) * 100) / 100);
+    if (CLIP.wave.length > 60) CLIP.wave.shift();
+    var bars = $("callBars");
+    if (bars) {
+      CLIP.barSeq.unshift(lv);
+      if (CLIP.barSeq.length > bars.children.length) CLIP.barSeq.length = bars.children.length;
+      for (var k = 0; k < bars.children.length; k++) {
+        bars.children[k].style.height = (3 + Math.min(1, (CLIP.barSeq[k] || 0) * 8) * 11).toFixed(1) + "px";
+      }
+    }
+    var txt = $("callTxt");
+    if (txt) txt.textContent = "Đang ghi… " + clipClock(sec);
+    if (sec * 1000 >= CLIP.maxMs) clipStop(false);
+  }
+
+  function clipStop(cancel) {
+    CLIP.want = false;
+    if (CLIP.starting && !CLIP.rec) return;
+    if (!CLIP.rec) return;
+    CLIP.cancel = !!cancel;
+    CLIP.rec = false;
+    clearInterval(CLIP.timer);
+    CLIP.timer = null;
+    try { CLIP.mr.stop(); } catch (e) { clipCleanup(); }
+  }
+
+  function clipCleanup() {
+    clearInterval(CLIP.timer);
+    CLIP.timer = null;
+    CLIP.rec = false;
+    CLIP.starting = false;
+    if (CLIP.stream) {
+      CLIP.stream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
+      CLIP.stream = null;
+    }
+    if (CLIP.ac) { try { CLIP.ac.close(); } catch (e) {} CLIP.ac = null; }
+    CLIP.an = null;
+    CLIP.buf = null;
+    CLIP.mr = null;
+    CLIP.barSeq = [];
+    var bars = $("callBars");
+    if (bars) Array.prototype.forEach.call(bars.children, function (b) { b.style.height = "3px"; });
+    updateCallBtn();
+  }
+
+  function clipFinish() {
+    var dur = (Date.now() - CLIP.t0) / 1000;
+    var blob = null;
+    try { blob = new Blob(CLIP.chunks, { type: CLIP.mime || "audio/webm" }); } catch (e) {}
+    var wave = CLIP.wave.slice(-24);
+    var cancel = CLIP.cancel;
+    CLIP.chunks = [];
+    CLIP.cancel = false;
+    clipCleanup();
+    if (cancel || !blob) return;
+    if (dur < 0.6 || blob.size < 300) { toast("Giữ lâu hơn để nói"); return; }
+    clipSend(blob, dur, wave);
+  }
+
+  function clipSend(blob, dur, wave) {
+    if (!MQ.connected) { toast("Chưa kết nối máy chủ game"); return; }
+    if (blob.size > 480 * 1024) { toast("Đoạn ghi quá dài — nói ngắn hơn"); return; }
+    var p = playerById(ONLINE.me) || activePlayer() || state.players[0];
+    if (!p) return;
+    var si = state.players.indexOf(p);
+    var meta = {
+      t: "clip",
+      id: uid(),
+      senderId: MQ.id,
+      from: p.name,
+      dur: Math.round(dur * 10) / 10,
+      seat: seatOf(p, si),
+      color: p.color || 0,
+      wave: wave || [],
+      mime: blob.type || "audio/webm"
+    };
+    CLIP.sending = true;
+    updateCallBtn();
+    var fr = new FileReader();
+    fr.onload = function () {
+      CLIP.sending = false;
+      var b64 = String(fr.result || "").split(",")[1] || "";
+      if (!b64 || b64.length > 700000) { updateCallBtn(); toast("Đoạn ghi quá dài"); return; }
+      meta.b64 = b64;
+      mqttPublish(MQ_VOICE, meta);
+      updateCallBtn();
+      toast("Đã gửi tin nhắn thoại");
+    };
+    fr.onerror = function () { CLIP.sending = false; updateCallBtn(); toast("Không gửi được tin nhắn thoại"); };
+    fr.readAsDataURL(blob);
+  }
+
+  function clipIncoming(msg) {
+    if (!msg || !msg.b64 || !msg.id) return;
+    if (msg.senderId && msg.senderId === MQ.id) return;
+    if (!ONLINE.game) return;
+    CLIP.rx = (CLIP.rx || 0) + 1;
+    var bin;
+    try { bin = atob(msg.b64); } catch (e) { return; }
+    if (!bin.length || bin.length > 700 * 1024) return;
+    var u8 = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    var blob;
+    try { blob = new Blob([u8.buffer], { type: String(msg.mime || "audio/webm") }); } catch (e) { return; }
+    CLIP.lastSize = blob.size;
+    CLIP.lastMime = blob.type;
+    CLIP.queue.push({
+      id: msg.id,
+      from: String(msg.from || "Khách"),
+      seat: msg.seat,
+      color: msg.color,
+      dur: Math.max(0.5, Number(msg.dur) || 1),
+      url: URL.createObjectURL(blob)
+    });
+    clipNext();
+  }
+
+  function clipNext() {
+    if (CLIP.cur || !CLIP.queue.length) return;
+    CLIP.cur = CLIP.queue.shift();
+    clipShow(CLIP.cur);
+  }
+
+  function clipShow(item) {
+    CLIP.shown = (CLIP.shown || 0) + 1;
+    var el = document.createElement("div");
+    el.className = "clip-toast";
+    el.innerHTML =
+      '<img class="ct-av" alt="">' +
+      '<div class="ct-body"><div class="ct-name"></div><div class="ct-sub">Tin nhắn thoại · ' + clipClock(item.dur) + "</div></div>" +
+      '<span class="ct-bars"><i></i><i></i><i></i><i></i><i></i></span>' +
+      '<button class="ct-close" type="button" aria-label="Đóng">×</button>' +
+      '<span class="ct-progress"><i></i></span>';
+    el.querySelector(".ct-av").src = seatSrc({ seat: item.seat, color: item.color }, 0);
+    el.querySelector(".ct-name").textContent = item.from;
+    document.body.appendChild(el);
+    var audio = new Audio(item.url);
+    audio.preload = "auto";
+    audio.setAttribute("playsinline", "");
+    var done = false;
+    function finish() {
+      if (done) return;
+      done = true;
+      CLIP.done = (CLIP.done || 0) + 1;
+      try { audio.pause(); } catch (e) {}
+      try { audio.src = ""; } catch (e) {}
+      try { URL.revokeObjectURL(item.url); } catch (e) {}
+      try { el.remove(); } catch (e) {}
+      CLIP.cur = null;
+      setTimeout(clipNext, 350);
+    }
+    function tryPlay() {
+      var pr = null;
+      try { pr = audio.play(); } catch (e) {}
+      if (pr && pr.then) {
+        pr.then(function () {
+          el.classList.add("playing");
+          var sub = el.querySelector(".ct-sub");
+          if (sub) sub.textContent = "Tin nhắn thoại · " + clipClock(item.dur);
+        }).catch(function () {
+          var sub = el.querySelector(".ct-sub");
+          if (sub) sub.textContent = "Bấm để nghe";
+        });
+      } else {
+        el.classList.add("playing");
+      }
+    }
+    audio.addEventListener("ended", finish);
+    audio.addEventListener("error", finish);
+    audio.addEventListener("timeupdate", function () {
+      if (!audio.duration || !isFinite(audio.duration)) return;
+      var bar = el.querySelector(".ct-progress i");
+      if (bar) bar.style.width = Math.min(100, audio.currentTime / audio.duration * 100).toFixed(1) + "%";
+    });
+    el.addEventListener("click", function (e) {
+      if (e.target.closest(".ct-close")) { finish(); return; }
+      tryPlay();
+    });
+    setTimeout(function () {
+      if (done) return;
+      var sub = el.querySelector(".ct-sub");
+      if (sub && !el.classList.contains("playing")) sub.textContent = "Bấm để nghe";
+    }, 1200);
+    setTimeout(finish, Math.max(6000, (item.dur + 6) * 1000));
+    tryPlay();
+  }
+
   function onlineStateCopy() {
     var copy;
     try { copy = JSON.parse(JSON.stringify(state)); } catch (e) { return null; }
@@ -1606,6 +1884,9 @@
     var msg;
     try { msg = JSON.parse(payload.toString()); } catch (e) { return; }
     if (!msg) return;
+    if (topic === MQ_VOICE) { MQ.voiceRx = (MQ.voiceRx || 0) + 1; MQ.lastVoice = msg.t; }
+    else if (topic === MQ_TOPICS.act) { MQ.actRx = (MQ.actRx || 0) + 1; }
+    else if (topic === MQ_TOPICS.state) { MQ.stateRx = (MQ.stateRx || 0) + 1; }
     if (topic === MQ_TOPICS.host) mqttOnHost(msg);
     else if (topic === MQ_TOPICS.join) mqttOnJoin(msg);
     else if (topic === MQ_TOPICS.act) mqttOnAct(msg);
@@ -2223,7 +2504,9 @@
   }
 
   function mqttOnVoice(msg) {
-    if (!msg || msg.t !== "voice" || !msg.b64 || !msg.id) return;
+    if (!msg) return;
+    if (msg.t === "clip") { clipIncoming(msg); return; }
+    if (msg.t !== "voice" || !msg.b64 || !msg.id) return;
     if (msg.senderId && msg.senderId === MQ.id) return;
     if (!ONLINE.game) return;
     if (ROOM.seen[msg.id]) return;
@@ -3961,7 +4244,17 @@
     bindSetup();
     bindVoice();
     var callBtn = $("callBtn");
-    if (callBtn) callBtn.onclick = callStart;
+    if (callBtn) {
+      callBtn.addEventListener("pointerdown", function (e) {
+        e.preventDefault();
+        try { callBtn.setPointerCapture(e.pointerId); } catch (err) {}
+        clipStart();
+      });
+      callBtn.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+    }
+    window.addEventListener("pointerup", function () { if (CLIP.want || CLIP.rec || CLIP.starting) clipStop(false); });
+    window.addEventListener("pointercancel", function () { if (CLIP.want || CLIP.rec || CLIP.starting) clipStop(true); });
+    window.addEventListener("blur", function () { if (CLIP.rec) clipStop(true); });
     var onlineBtn = $("btnOnline");
     if (onlineBtn) onlineBtn.onclick = openOnlineJoin;
     var joinYes = $("joinYes");
@@ -4096,7 +4389,21 @@
               }
               return { connected: RTC.connected, pcs: out };
             },
-      onlineProbe: onlineProbe
+      onlineProbe: onlineProbe,
+      mq: function () {
+        return {
+          id: MQ.id, connected: MQ.connected, role: MQ.role, base: MQ_BASE,
+          voiceRx: MQ.voiceRx || 0, actRx: MQ.actRx || 0, stateRx: MQ.stateRx || 0,
+          lastVoice: MQ.lastVoice || null, host: ONLINE.host, active: ONLINE.active
+        };
+      },
+      clip: function () {
+        return {
+          rx: CLIP.rx || 0, shown: CLIP.shown || 0, done: CLIP.done || 0,
+          cur: !!CLIP.cur, queue: CLIP.queue.length, sending: CLIP.sending, rec: CLIP.rec,
+          lastErr: CLIP.lastErr || null, lastSize: CLIP.lastSize || 0, lastMime: CLIP.lastMime || null
+        };
+      },
     };
   }
 

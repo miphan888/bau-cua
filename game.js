@@ -408,7 +408,7 @@
     retry: null, stateTimer: null, stopping: false, claiming: false, autoPrompted: false,
     netToastAt: 0, hostId: null, transport: "mqtt", pendingTimer: null, pendingToken: null
   };
-  var GAME_VERSION = "51";
+  var GAME_VERSION = "52";
   var MQ_BROKER = "wss://broker.emqx.io:8084/mqtt";
   var MQ_BASE = "baucua/v2/live";
   var MQ_TOPICS = {
@@ -424,6 +424,13 @@
     hostTimer: null, checkTimer: null, pendingHost: false, netToastAt: 0
   };
   function mqttTopicTo(gid) { return MQ_BASE + "/to/" + gid; }
+  function rtcTopic(id) { return MQ_BASE + "/rtc/" + id; }
+  var MQ_VOICE = MQ_BASE + "/voice";
+  var RTC = {
+    on: false, role: "", ctx: null, local: null, localSrc: null,
+    hostId: "", pcs: {}, iceQ: {}, guestSrc: {}, mixes: {}, remoteSrc: null,
+    retry: null, answerTimer: null, connected: false, tries: 0, lastOfferToast: 0
+  };
   var PEER_CFG = {
     iceServers: [
       { urls: "stun:stun.l.google.com:19302" },
@@ -454,12 +461,12 @@
   function vnRenderRoom() {
     var bar = $("vnRoomBar");
     if (!bar) return;
-    bar.classList.toggle("on", !!ROOM.on);
+    bar.classList.toggle("on", !!ROOM.on || (ONLINE.game && ONLINE.active) || (ONLINE.game && ONLINE.host));
     var txt = $("vnRoomTxt");
     var btn = $("vnRoomBtn");
     if (!txt || !btn) return;
     if (ONLINE.game) {
-      txt.textContent = ROOM.on ? (ROOM.status === "on" ? "Phòng game · đang bật" : "Phòng game · đang kết nối") : "Phòng game · chưa bật";
+      txt.textContent = "Phòng game đang bật";
       btn.hidden = true;
     } else {
       btn.hidden = false;
@@ -768,24 +775,28 @@
     roomAutoPlay(note);
   }
 
+  function callIsOn() { return ONLINE.game ? RTC.on : ROOM.call.on; }
+  function callIsConnected() { return ONLINE.game ? RTC.connected : ROOM.call.connected; }
+
   function updateCallBtn() {
     var btn = $("callBtn");
     if (!btn) return;
     var has;
     if (ONLINE.game) {
-      if (ONLINE.host) has = ROOM.on && Object.keys(ONLINE.peers).length > 0;
-      else has = ROOM.on && ONLINE.active && !!(ROOM.conn && ROOM.conn.open);
+      has = ONLINE.host ? Object.keys(ONLINE.peers).length > 0 : !!ONLINE.active;
     } else {
       has = ROOM.on && (ROOM.host ? ROOM.conns.length > 0 : !!(ROOM.conn && ROOM.conn.open));
     }
+    var on = callIsOn();
+    var connected = callIsConnected();
     btn.hidden = !has;
-    btn.classList.toggle("on", !!ROOM.call.on);
-    btn.classList.toggle("calling", !!ROOM.call.on && !ROOM.call.connected && !ROOM.host);
-    btn.setAttribute("aria-label", ROOM.call.on ? "Tắt nói chuyện" : "Nói chuyện");
+    btn.classList.toggle("on", !!on);
+    btn.classList.toggle("calling", !!on && !connected && !ONLINE.host);
+    btn.setAttribute("aria-label", on ? "Tắt nói chuyện" : "Nói chuyện");
     var txt = $("callTxt");
     if (!txt) return;
-    if (!ROOM.call.on) txt.textContent = "Nói chuyện";
-    else if (ROOM.host || ROOM.call.connected) txt.textContent = "Đang nói";
+    if (!on) txt.textContent = "Nói chuyện";
+    else if (ONLINE.host || connected) txt.textContent = "Đang nói";
     else txt.textContent = "Đang gọi…";
   }
 
@@ -844,6 +855,7 @@
   }
 
   function callStart() {
+    if (ONLINE.game) { callOnlineToggle(); return; }
     if (!ROOM.on) { toast("Vào phòng thoại trước"); return; }
     if (ROOM.call.on) { callStop(false); return; }
     if (!window.__FAKE_MIC && (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia)) {
@@ -1021,6 +1033,295 @@
     updateCallBtn();
   }
 
+  function rtcEnsureCtx() {
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!RTC.ctx) RTC.ctx = new AC();
+    if (RTC.ctx.state === "suspended") RTC.ctx.resume();
+    return RTC.ctx;
+  }
+
+  function rtcPublish(to, msg) {
+    if (!to || !MQ.connected) return false;
+    msg.from = MQ.id;
+    return mqttPublish(rtcTopic(to), msg);
+  }
+
+  function rtcPcConfig() {
+    return { iceServers: (PEER_CFG && PEER_CFG.iceServers) || [] };
+  }
+
+  function rtcClosePc(id) {
+    var pc = RTC.pcs[id];
+    if (pc) { try { pc.close(); } catch (e) {} delete RTC.pcs[id]; }
+    delete RTC.iceQ[id];
+  }
+
+  function rtcApplyIce(peer, cand) {
+    if (!cand) return;
+    var pc = RTC.pcs[peer];
+    if (!pc || !pc.remoteDescription) {
+      (RTC.iceQ[peer] = RTC.iceQ[peer] || []).push(cand);
+      return;
+    }
+    try { pc.addIceCandidate(cand).catch(function () {}); } catch (e) {}
+  }
+
+  function rtcFlushIce(peer) {
+    var q = RTC.iceQ[peer];
+    var pc = RTC.pcs[peer];
+    if (!q || !pc || !pc.remoteDescription) return;
+    q.forEach(function (c) { try { pc.addIceCandidate(c).catch(function () {}); } catch (e) {} });
+    delete RTC.iceQ[peer];
+  }
+
+  function rtcMix(guestId) {
+    var ctx = rtcEnsureCtx();
+    var m = RTC.mixes[guestId];
+    if (!m) m = RTC.mixes[guestId] = { dest: ctx.createMediaStreamDestination(), conns: {} };
+    rtcRebuildMix(guestId);
+    return m;
+  }
+
+  function rtcRebuildMix(guestId) {
+    var m = RTC.mixes[guestId];
+    if (!m || !RTC.ctx) return;
+    Object.keys(m.conns).forEach(function (k) {
+      try { m.conns[k].disconnect(m.dest); } catch (e) {}
+    });
+    m.conns = {};
+    if (RTC.localSrc) { RTC.localSrc.connect(m.dest); m.conns.local = RTC.localSrc; }
+    Object.keys(RTC.guestSrc).forEach(function (gid) {
+      if (gid === guestId) return;
+      RTC.guestSrc[gid].connect(m.dest);
+      m.conns[gid] = RTC.guestSrc[gid];
+    });
+  }
+
+  function rtcAddGuestSrc(guestId, stream) {
+    if (!RTC.on || !stream || RTC.guestSrc[guestId]) return;
+    var ctx = rtcEnsureCtx();
+    var src = ctx.createMediaStreamSource(stream);
+    RTC.guestSrc[guestId] = src;
+    src.connect(ctx.destination);
+    Object.keys(RTC.mixes).forEach(function (id) { rtcRebuildMix(id); });
+    updateCallBtn();
+  }
+
+  function rtcDropGuest(guestId) {
+    if (!guestId) return;
+    var src = RTC.guestSrc[guestId];
+    if (src) { try { src.disconnect(); } catch (e) {} delete RTC.guestSrc[guestId]; }
+    rtcClosePc(guestId);
+    if (RTC.mixes[guestId]) {
+      try { RTC.mixes[guestId].dest.disconnect(); } catch (e) {}
+      delete RTC.mixes[guestId];
+    }
+    Object.keys(RTC.mixes).forEach(function (id) { rtcRebuildMix(id); });
+    updateCallBtn();
+  }
+
+  function rtcStop(silent) {
+    var was = RTC.on;
+    RTC.on = false;
+    RTC.connected = false;
+    clearTimeout(RTC.retry);
+    RTC.retry = null;
+    clearTimeout(RTC.answerTimer);
+    RTC.answerTimer = null;
+    Object.keys(RTC.pcs).forEach(function (id) {
+      rtcPublish(id, { t: "bye" });
+      try { RTC.pcs[id].close(); } catch (e) {}
+    });
+    RTC.pcs = {};
+    RTC.iceQ = {};
+    RTC.guestSrc = {};
+    RTC.mixes = {};
+    if (RTC.local) {
+      RTC.local.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
+      RTC.local = null;
+    }
+    if (ROOM.call.fakeOsc) { try { ROOM.call.fakeOsc.stop(); } catch (e) {} ROOM.call.fakeOsc = null; }
+    if (ROOM.call.fakeCtx) { try { ROOM.call.fakeCtx.close(); } catch (e) {} ROOM.call.fakeCtx = null; }
+    if (RTC.ctx) { try { RTC.ctx.close(); } catch (e) {} RTC.ctx = null; }
+    RTC.localSrc = null;
+    RTC.remoteSrc = null;
+    RTC.hostId = "";
+    updateCallBtn();
+    if (was && !silent) toast("Đã tắt nói chuyện");
+  }
+
+  function callOnlineToggle() {
+    if (RTC.on) { rtcStop(false); return; }
+    if (!window.RTCPeerConnection) { toast("Máy không hỗ trợ nói chuyện"); return; }
+    if (!window.__FAKE_MIC && (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia)) {
+      toast("Máy không hỗ trợ micro");
+      return;
+    }
+    RTC.on = true;
+    RTC.connected = false;
+    RTC.role = ONLINE.host ? "host" : "guest";
+    RTC.tries = 0;
+    RTC.pcs = {};
+    RTC.iceQ = {};
+    RTC.guestSrc = {};
+    RTC.mixes = {};
+    RTC.hostId = ONLINE.host ? "" : (MQ.hostId || "");
+    rtcEnsureCtx();
+    vnStopAudio();
+    updateCallBtn();
+    callMic().then(function (stream) {
+      if (!RTC.on) {
+        stream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
+        return;
+      }
+      RTC.local = stream;
+      RTC.localSrc = rtcEnsureCtx().createMediaStreamSource(stream);
+      if (RTC.role === "guest") rtcGuestConnect();
+      updateCallBtn();
+    }).catch(function () {
+      rtcStop(true);
+      toast("Cần quyền micro để nói chuyện");
+    });
+  }
+
+  function rtcGuestRetry(note) {
+    if (!RTC.on || RTC.role === "host") return;
+    rtcClosePc(RTC.hostId);
+    RTC.tries += 1;
+    clearTimeout(RTC.retry);
+    RTC.retry = null;
+    if (RTC.tries > 12) {
+      if (note) toast(note);
+      rtcStop(true);
+      return;
+    }
+    if (note && RTC.tries === 1) toast(note + " · đang chờ chủ game");
+    RTC.retry = setTimeout(function () {
+      if (RTC.on) rtcGuestConnect();
+    }, 2500);
+    updateCallBtn();
+  }
+
+  function rtcGuestConnect() {
+    if (!RTC.on || RTC.role === "host" || !RTC.local) return;
+    if (!ONLINE.active || !MQ.hostId || !MQ.hostLive) {
+      rtcGuestRetry("Chủ game chưa bật nói chuyện");
+      return;
+    }
+    RTC.hostId = MQ.hostId;
+    rtcClosePc(RTC.hostId);
+    var pc;
+    try { pc = new RTCPeerConnection(rtcPcConfig()); } catch (e) { rtcGuestRetry("Không gọi được"); return; }
+    RTC.pcs[RTC.hostId] = pc;
+    pc.onicecandidate = function (e) {
+      if (e.candidate && RTC.on) rtcPublish(RTC.hostId, { t: "ice", cand: e.candidate });
+    };
+    pc.ontrack = function (e) {
+      if (!RTC.on) return;
+      clearTimeout(RTC.answerTimer);
+      RTC.answerTimer = null;
+      RTC.connected = true;
+      RTC.tries = 0;
+      var ctx = rtcEnsureCtx();
+      if (RTC.remoteSrc) { try { RTC.remoteSrc.disconnect(); } catch (err) {} }
+      try {
+        RTC.remoteSrc = ctx.createMediaStreamSource(e.streams[0] || new MediaStream([e.track]));
+        RTC.remoteSrc.connect(ctx.destination);
+      } catch (err) {}
+      updateCallBtn();
+      vnRenderRoom();
+    };
+    pc.onconnectionstatechange = function () {
+      if (!RTC.on) return;
+      if (pc.connectionState === "failed" || pc.connectionState === "closed") {
+        rtcGuestRetry(RTC.connected ? "Mất kết nối nói chuyện" : "");
+      }
+    };
+    try {
+      RTC.local.getAudioTracks().forEach(function (t) { pc.addTrack(t, RTC.local); });
+    } catch (e) {}
+    pc.createOffer().then(function (offer) {
+      return pc.setLocalDescription(offer);
+    }).then(function () {
+      rtcPublish(RTC.hostId, { t: "offer", sdp: pc.localDescription });
+      clearTimeout(RTC.answerTimer);
+      RTC.answerTimer = setTimeout(function () {
+        if (RTC.on && !RTC.connected) rtcGuestRetry("Chủ game chưa bật nói chuyện");
+      }, 9000);
+    }).catch(function () {
+      rtcGuestRetry("Không gọi được");
+    });
+    updateCallBtn();
+  }
+
+  function rtcHostOffer(msg) {
+    var gid = msg.from;
+    if (!ONLINE.host || !ONLINE.peers[gid] || !msg.sdp) return;
+    if (!RTC.on || RTC.role !== "host" || !RTC.local) {
+      if (Date.now() - RTC.lastOfferToast > 8000) {
+        RTC.lastOfferToast = Date.now();
+        var gp = playerById(ONLINE.peers[gid]);
+        toast((gp ? gp.name : "Khách") + " muốn nói chuyện — bấm Nói chuyện");
+      }
+      return;
+    }
+    rtcClosePc(gid);
+    var pc;
+    try { pc = new RTCPeerConnection(rtcPcConfig()); } catch (e) { return; }
+    RTC.pcs[gid] = pc;
+    var mix = rtcMix(gid);
+    try {
+      mix.dest.stream.getAudioTracks().forEach(function (t) { pc.addTrack(t, mix.dest.stream); });
+    } catch (e) {}
+    pc.onicecandidate = function (e) {
+      if (e.candidate && RTC.on) rtcPublish(gid, { t: "ice", cand: e.candidate });
+    };
+    pc.ontrack = function (e) {
+      rtcAddGuestSrc(gid, e.streams[0] || new MediaStream([e.track]));
+    };
+    pc.onconnectionstatechange = function () {
+      if (pc.connectionState === "failed" || pc.connectionState === "closed") rtcDropGuest(gid);
+    };
+    pc.setRemoteDescription(msg.sdp).then(function () {
+      rtcFlushIce(gid);
+      return pc.createAnswer();
+    }).then(function (ans) {
+      return pc.setLocalDescription(ans);
+    }).then(function () {
+      rtcPublish(gid, { t: "answer", sdp: pc.localDescription });
+    }).catch(function () {
+      rtcDropGuest(gid);
+    });
+  }
+
+  function rtcOnMessage(msg) {
+    if (!msg || !msg.from) return;
+    if (ONLINE.host) {
+      if (msg.t === "offer") rtcHostOffer(msg);
+      if (!RTC.on || RTC.role !== "host") return;
+      if (msg.t === "ice") rtcApplyIce(msg.from, msg.cand);
+      else if (msg.t === "bye") rtcDropGuest(msg.from);
+      return;
+    }
+    if (!RTC.on || RTC.role !== "guest") return;
+    if (msg.t === "answer") {
+      var pc = RTC.pcs[RTC.hostId];
+      if (!pc) return;
+      clearTimeout(RTC.answerTimer);
+      RTC.answerTimer = null;
+      pc.setRemoteDescription(msg.sdp).then(function () {
+        rtcFlushIce(RTC.hostId);
+      }).catch(function () {
+        rtcGuestRetry("Không kết nối được");
+      });
+    } else if (msg.t === "ice") {
+      rtcApplyIce(msg.from, msg.cand);
+    } else if (msg.t === "bye") {
+      rtcStop(true);
+      toast("Chủ game đã tắt nói chuyện");
+    }
+  }
+
   function onlineStateCopy() {
     var copy;
     try { copy = JSON.parse(JSON.stringify(state)); } catch (e) { return null; }
@@ -1122,7 +1423,7 @@
     MQ.connected = true;
     MQ.connecting = false;
     try {
-      MQ.client.subscribe([MQ_TOPICS.host, MQ_TOPICS.state, MQ_TOPICS.join, MQ_TOPICS.act, MQ_TOPICS.will, mqttTopicTo(MQ.id)]);
+      MQ.client.subscribe([MQ_TOPICS.host, MQ_TOPICS.state, MQ_TOPICS.join, MQ_TOPICS.act, MQ_TOPICS.will, MQ_VOICE, rtcTopic(MQ.id), mqttTopicTo(MQ.id)]);
     } catch (e) {}
     if (ONLINE.host) {
       MQ.role = "host";
@@ -1151,6 +1452,8 @@
     else if (topic === MQ_TOPICS.act) mqttOnAct(msg);
     else if (topic === MQ_TOPICS.state) mqttOnState(msg);
     else if (topic === MQ_TOPICS.will) mqttOnWill(msg);
+    else if (topic === rtcTopic(MQ.id)) rtcOnMessage(msg);
+    else if (topic === MQ_VOICE) mqttOnVoice(msg);
     else if (topic === mqttTopicTo(MQ.id)) mqttOnTo(msg);
   }
 
@@ -1328,6 +1631,7 @@
 
   function onlineHostStop(reason) {
     if (!ONLINE.host && !ONLINE.game && !ONLINE.claiming) return;
+    rtcStop(true);
     mqttPublishHostGone();
     clearInterval(MQ.hostTimer);
     MQ.hostTimer = null;
@@ -1500,6 +1804,7 @@
 
   function onlineGuestQuit(reason) {
     if (!ONLINE.active && !ONLINE.pending && !ONLINE.game) return;
+    rtcStop(true);
     var was = ONLINE.active || ONLINE.pending;
     ONLINE.stopping = true;
     if (ONLINE.active) mqttPublish(MQ_TOPICS.act, { t: "leave", guestId: MQ.id });
@@ -1537,6 +1842,8 @@
     ONLINE.peers[guestId] = p.id;
     sendWelcome(guestId);
     paintTable();
+    updateCallBtn();
+    vnRenderRoom();
     save();
     toast(p.name + " đã vào game");
   }
@@ -1588,6 +1895,7 @@
 
   function onlineDropPeer(guestId) {
     if (!guestId) return;
+    if (ONLINE.host) rtcDropGuest(guestId);
     var pid = ONLINE.peers[guestId];
     if (!pid) return;
     var p = playerById(pid);
@@ -1640,7 +1948,7 @@
 
   function roomAutoPlay(note) {
     showVoiceToast(note);
-    if (!ROOM.call.on) vnPlayNote(note, true);
+    if (!callIsOn()) vnPlayNote(note, true);
   }
 
   function showVoiceToast(note) {
@@ -1671,6 +1979,7 @@
   }
 
   function roomPublish(blob, dur, sender, wave) {
+    if (ONLINE.game) { roomPublishOnline(blob, dur, sender, wave); return; }
     if (!ROOM.on || !ROOM.code) return;
     if (!ROOM.host && !(ROOM.conn && ROOM.conn.open)) { toast("Phòng chưa kết nối"); return; }
     var si = state.players.indexOf(sender);
@@ -1713,6 +2022,51 @@
         fr.readAsArrayBuffer(blob);
       } catch (e) { send(null); }
     }
+  }
+
+  function roomPublishOnline(blob, dur, sender, wave) {
+    if (!MQ.connected) { toast("Chưa kết nối máy chủ game"); return; }
+    if (!sender) return;
+    if (blob.size > 480 * 1024) { toast("Tin nhắn quá dài — ghi ngắn hơn"); return; }
+    var si = state.players.indexOf(sender);
+    var meta = {
+      t: "voice",
+      id: uid(),
+      senderId: MQ.id,
+      from: sender.name || "Khách",
+      dur: Math.round(dur * 10) / 10,
+      seat: seatOf(sender, si),
+      color: sender.color || 0,
+      wave: (wave || []).slice(-24).map(function (v) { return Math.round(v * 100) / 100; }),
+      mime: String(blob.type || "audio/webm")
+    };
+    var fr = new FileReader();
+    fr.onload = function () {
+      var b64 = String(fr.result || "").split(",")[1] || "";
+      if (!b64 || b64.length > 700000) { toast("Tin nhắn quá dài — ghi ngắn hơn"); return; }
+      meta.b64 = b64;
+      mqttPublish(MQ_VOICE, meta);
+      toast("Đã gửi tin nhắn thoại");
+    };
+    fr.onerror = function () { toast("Không gửi được tin nhắn thoại"); };
+    fr.readAsDataURL(blob);
+  }
+
+  function mqttOnVoice(msg) {
+    if (!msg || msg.t !== "voice" || !msg.b64 || !msg.id) return;
+    if (msg.senderId && msg.senderId === MQ.id) return;
+    if (!ONLINE.game) return;
+    if (ROOM.seen[msg.id]) return;
+    ROOM.seen[msg.id] = 1;
+    var bin;
+    try { bin = atob(msg.b64); } catch (e) { return; }
+    var u8 = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    if (u8.length > 700 * 1024) return;
+    roomAddNote({
+      t: "voice", id: msg.id, from: msg.from, dur: msg.dur, seat: msg.seat,
+      color: msg.color, wave: msg.wave, mime: msg.mime, buf: u8.buffer
+    });
   }
 
   function roomCopy(txt) {
@@ -2059,7 +2413,7 @@
       at: Date.now()
     };
     VN.notes.push(note);
-    if (ROOM.on) roomPublish(blob, note.dur, sender, note.wave);
+    if (ROOM.on || ONLINE.game) roomPublish(blob, note.dur, sender, note.wave);
     VN.chunks = [];
     VN.wave = [];
     vnRender();
@@ -2231,7 +2585,7 @@
     return (
       '<button class="close" type="button" data-close>×</button><h3>' + esc(me ? me.name : "Khách") + " · khách</h3>" +
       '<div class="menu-list">' +
-      (ONLINE.game ? "" : '<button type="button" data-act="voice-note">Tin nhắn thoại' + (VN.notes.length ? " · " + VN.notes.length : "") + "</button>") +
+      '<button type="button" data-act="voice-note">Tin nhắn thoại' + (VN.notes.length ? " · " + VN.notes.length : "") + "</button>" +
       '<button type="button" data-act="sound">Âm thanh: ' + (state.sound ? "Bật" : "Tắt") + "</button>" +
       '<button type="button" data-act="voice">Giọng đọc: ' + esc(voiceLabel()) + "</button>" +
       '<button type="button" data-act="style">Kiểu đọc: ' + voiceStyleLabel() + "</button>" +
@@ -2253,7 +2607,7 @@
       '<button class="close" type="button" data-close>×</button><h3>Bàn chơi</h3>' +
       '<div class="menu-list">' +
       '<button type="button" data-act="join">Người mới tham gia</button>' +
-      (ONLINE.game ? "" : '<button type="button" data-act="voice-note">Tin nhắn thoại' + (VN.notes.length ? " · " + VN.notes.length : "") + "</button>") +
+      '<button type="button" data-act="voice-note">Tin nhắn thoại' + (VN.notes.length ? " · " + VN.notes.length : "") + "</button>" +
       (ONLINE.game ? "" : '<button type="button" data-act="room">Phòng thoại: ' + (ROOM.on ? "Đang bật · " + ROOM.code : "Tắt") + "</button>") +
       '<button type="button" data-act="online">Chơi online: ' + (ONLINE.host ? "Đang bật · " + Object.keys(ONLINE.peers).length + " khách" : (ONLINE.claiming ? "Đang kết nối…" : "Bật")) + "</button>" +
       '<button type="button" data-act="bank">Đổi người làm cái</button>' +
@@ -3535,6 +3889,13 @@
       },
       callStart: callStart,
       callStop: function () { callStop(false); },
+      rtc: function () {
+        return {
+          on: RTC.on, role: RTC.role, connected: RTC.connected, tries: RTC.tries,
+          local: !!RTC.local, remote: !!RTC.remoteSrc,
+          pcs: Object.keys(RTC.pcs), guestSrc: Object.keys(RTC.guestSrc), mixes: Object.keys(RTC.mixes)
+        };
+      },
       online: function () {
         return {
           game: ONLINE.game, host: ONLINE.host, active: ONLINE.active, me: ONLINE.me,

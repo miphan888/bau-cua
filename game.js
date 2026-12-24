@@ -408,9 +408,13 @@
     retry: null, stateTimer: null, stopping: false, claiming: false, autoPrompted: false,
     netToastAt: 0, hostId: null, transport: "mqtt", pendingTimer: null, pendingToken: null
   };
-  var GAME_VERSION = "52";
+  var GAME_VERSION = "53";
   var MQ_BROKER = "wss://broker.emqx.io:8084/mqtt";
   var MQ_BASE = "baucua/v2/live";
+  try {
+    var _mb = new URLSearchParams(location.search).get("mqbase");
+    if (_mb && /^baucua\/[a-z0-9\/_-]+$/i.test(_mb)) MQ_BASE = _mb;
+  } catch (e) {}
   var MQ_TOPICS = {
     host: MQ_BASE + "/host",
     join: MQ_BASE + "/join",
@@ -426,10 +430,10 @@
   function mqttTopicTo(gid) { return MQ_BASE + "/to/" + gid; }
   function rtcTopic(id) { return MQ_BASE + "/rtc/" + id; }
   var MQ_VOICE = MQ_BASE + "/voice";
+  var MQ_CALL = MQ_BASE + "/call";
   var RTC = {
-    on: false, role: "", ctx: null, local: null, localSrc: null,
-    hostId: "", pcs: {}, iceQ: {}, guestSrc: {}, mixes: {}, remoteSrc: null,
-    retry: null, answerTimer: null, connected: false, tries: 0, lastOfferToast: 0
+    on: false, local: null, peers: {}, iceQ: {}, ids: [], onIds: {},
+    connected: false, helloTimer: null, rosterTimer: null, unlockEl: null
   };
   var PEER_CFG = {
     iceServers: [
@@ -796,7 +800,7 @@
     var txt = $("callTxt");
     if (!txt) return;
     if (!on) txt.textContent = "Nói chuyện";
-    else if (ONLINE.host || connected) txt.textContent = "Đang nói";
+    else if (connected || (ONLINE.host && RTC.on)) txt.textContent = "Đang nói";
     else txt.textContent = "Đang gọi…";
   }
 
@@ -1033,11 +1037,8 @@
     updateCallBtn();
   }
 
-  function rtcEnsureCtx() {
-    var AC = window.AudioContext || window.webkitAudioContext;
-    if (!RTC.ctx) RTC.ctx = new AC();
-    if (RTC.ctx.state === "suspended") RTC.ctx.resume();
-    return RTC.ctx;
+  function rtcPcConfig() {
+    return { iceServers: (PEER_CFG && PEER_CFG.iceServers) || [] };
   }
 
   function rtcPublish(to, msg) {
@@ -1046,108 +1047,173 @@
     return mqttPublish(rtcTopic(to), msg);
   }
 
-  function rtcPcConfig() {
-    return { iceServers: (PEER_CFG && PEER_CFG.iceServers) || [] };
-  }
-
-  function rtcClosePc(id) {
-    var pc = RTC.pcs[id];
-    if (pc) { try { pc.close(); } catch (e) {} delete RTC.pcs[id]; }
-    delete RTC.iceQ[id];
+  function rtcCallPublish(msg) {
+    if (!MQ.connected) return false;
+    msg.from = MQ.id;
+    return mqttPublish(MQ_CALL, msg);
   }
 
   function rtcApplyIce(peer, cand) {
     if (!cand) return;
-    var pc = RTC.pcs[peer];
-    if (!pc || !pc.remoteDescription) {
+    var o = RTC.peers[peer];
+    if (!o || !o.pc.remoteDescription) {
       (RTC.iceQ[peer] = RTC.iceQ[peer] || []).push(cand);
       return;
     }
-    try { pc.addIceCandidate(cand).catch(function () {}); } catch (e) {}
+    try { o.pc.addIceCandidate(cand).catch(function () {}); } catch (e) {}
   }
 
   function rtcFlushIce(peer) {
     var q = RTC.iceQ[peer];
-    var pc = RTC.pcs[peer];
-    if (!q || !pc || !pc.remoteDescription) return;
-    q.forEach(function (c) { try { pc.addIceCandidate(c).catch(function () {}); } catch (e) {} });
+    var o = RTC.peers[peer];
+    if (!q || !o || !o.pc.remoteDescription) return;
+    q.forEach(function (c) { try { o.pc.addIceCandidate(c).catch(function () {}); } catch (e) {} });
     delete RTC.iceQ[peer];
   }
 
-  function rtcMix(guestId) {
-    var ctx = rtcEnsureCtx();
-    var m = RTC.mixes[guestId];
-    if (!m) m = RTC.mixes[guestId] = { dest: ctx.createMediaStreamDestination(), conns: {} };
-    rtcRebuildMix(guestId);
-    return m;
-  }
-
-  function rtcRebuildMix(guestId) {
-    var m = RTC.mixes[guestId];
-    if (!m || !RTC.ctx) return;
-    Object.keys(m.conns).forEach(function (k) {
-      try { m.conns[k].disconnect(m.dest); } catch (e) {}
-    });
-    m.conns = {};
-    if (RTC.localSrc) { RTC.localSrc.connect(m.dest); m.conns.local = RTC.localSrc; }
-    Object.keys(RTC.guestSrc).forEach(function (gid) {
-      if (gid === guestId) return;
-      RTC.guestSrc[gid].connect(m.dest);
-      m.conns[gid] = RTC.guestSrc[gid];
-    });
-  }
-
-  function rtcAddGuestSrc(guestId, stream) {
-    if (!RTC.on || !stream || RTC.guestSrc[guestId]) return;
-    var ctx = rtcEnsureCtx();
-    var src = ctx.createMediaStreamSource(stream);
-    RTC.guestSrc[guestId] = src;
-    src.connect(ctx.destination);
-    Object.keys(RTC.mixes).forEach(function (id) { rtcRebuildMix(id); });
-    updateCallBtn();
-  }
-
-  function rtcDropGuest(guestId) {
-    if (!guestId) return;
-    var src = RTC.guestSrc[guestId];
-    if (src) { try { src.disconnect(); } catch (e) {} delete RTC.guestSrc[guestId]; }
-    rtcClosePc(guestId);
-    if (RTC.mixes[guestId]) {
-      try { RTC.mixes[guestId].dest.disconnect(); } catch (e) {}
-      delete RTC.mixes[guestId];
-    }
-    Object.keys(RTC.mixes).forEach(function (id) { rtcRebuildMix(id); });
-    updateCallBtn();
-  }
-
-  function rtcStop(silent) {
-    var was = RTC.on;
-    RTC.on = false;
-    RTC.connected = false;
-    clearTimeout(RTC.retry);
-    RTC.retry = null;
-    clearTimeout(RTC.answerTimer);
-    RTC.answerTimer = null;
-    Object.keys(RTC.pcs).forEach(function (id) {
-      rtcPublish(id, { t: "bye" });
-      try { RTC.pcs[id].close(); } catch (e) {}
-    });
-    RTC.pcs = {};
-    RTC.iceQ = {};
-    RTC.guestSrc = {};
-    RTC.mixes = {};
+  function rtcNewPeer(peer) {
+    var pc;
+    try { pc = new RTCPeerConnection(rtcPcConfig()); } catch (e) { return null; }
+    var o = { pc: pc, audio: null, at: Date.now() };
+    RTC.peers[peer] = o;
+    pc.onicecandidate = function (e) {
+      if (e.candidate && RTC.on) rtcPublish(peer, { t: "m-ice", cand: e.candidate });
+    };
+    pc.ontrack = function (e) {
+      var stream = e.streams[0] || new MediaStream([e.track]);
+      if (!o.audio) {
+        o.audio = document.createElement("audio");
+        o.audio.autoplay = true;
+        o.audio.playsInline = true;
+        o.audio.setAttribute("playsinline", "");
+        o.audio.style.cssText = "position:fixed;width:1px;height:1px;opacity:0;left:-10px;bottom:0;pointer-events:none";
+        document.body.appendChild(o.audio);
+      }
+      try {
+        o.audio.srcObject = stream;
+        var p = o.audio.play();
+        if (p && p.catch) p.catch(function () {});
+      } catch (err) {}
+      rtcConnectedNow();
+    };
+    pc.onconnectionstatechange = function () {
+      if (pc.connectionState === "failed" || pc.connectionState === "closed") rtcDropPeer(peer);
+      else rtcConnectedNow();
+    };
     if (RTC.local) {
-      RTC.local.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
-      RTC.local = null;
+      try { RTC.local.getAudioTracks().forEach(function (t) { pc.addTrack(t, RTC.local); }); } catch (e) {}
     }
-    if (ROOM.call.fakeOsc) { try { ROOM.call.fakeOsc.stop(); } catch (e) {} ROOM.call.fakeOsc = null; }
-    if (ROOM.call.fakeCtx) { try { ROOM.call.fakeCtx.close(); } catch (e) {} ROOM.call.fakeCtx = null; }
-    if (RTC.ctx) { try { RTC.ctx.close(); } catch (e) {} RTC.ctx = null; }
-    RTC.localSrc = null;
-    RTC.remoteSrc = null;
-    RTC.hostId = "";
+    return o;
+  }
+
+  function rtcConnectedNow() {
+    var any = Object.keys(RTC.peers).some(function (p) {
+      return RTC.peers[p].pc.connectionState === "connected";
+    });
+    RTC.connected = any;
     updateCallBtn();
-    if (was && !silent) toast("Đã tắt nói chuyện");
+  }
+
+  function rtcDropPeer(peer) {
+    var o = RTC.peers[peer];
+    if (!o) return;
+    delete RTC.peers[peer];
+    delete RTC.iceQ[peer];
+    try { o.pc.close(); } catch (e) {}
+    if (o.audio) {
+      try { o.audio.pause(); o.audio.srcObject = null; o.audio.remove(); } catch (e) {}
+    }
+    rtcConnectedNow();
+  }
+
+  function rtcOffer(peer) {
+    if (!RTC.on || !RTC.local || RTC.peers[peer]) return;
+    var o = rtcNewPeer(peer);
+    if (!o) return;
+    o.pc.createOffer().then(function (desc) {
+      return o.pc.setLocalDescription(desc);
+    }).then(function () {
+      rtcPublish(peer, { t: "m-offer", sdp: o.pc.localDescription });
+    }).catch(function () {
+      rtcDropPeer(peer);
+    });
+  }
+
+  function rtcReconcile() {
+    if (!RTC.on) return;
+    var ids = RTC.ids || [];
+    Object.keys(RTC.peers).forEach(function (p) {
+      if (ids.indexOf(p) < 0) rtcDropPeer(p);
+    });
+    ids.forEach(function (id) {
+      if (!id || id === MQ.id) return;
+      var o = RTC.peers[id];
+      if (o) {
+        if (MQ.id < id && o.pc.connectionState === "new" && Date.now() - o.at > 8000) {
+          rtcDropPeer(id);
+        } else {
+          return;
+        }
+      }
+      if (MQ.id < id) rtcOffer(id);
+    });
+    rtcConnectedNow();
+  }
+
+  function rtcHostRoster() {
+    if (!ONLINE.host) return;
+    var ids = [];
+    if (RTC.on && RTC.local) ids.push(MQ.id);
+    Object.keys(RTC.onIds).forEach(function (id) {
+      if (!id || id === MQ.id) return;
+      if (!ONLINE.peers[id]) { delete RTC.onIds[id]; return; }
+      ids.push(id);
+    });
+    RTC.ids = ids;
+    rtcCallPublish({ t: "roster", ids: ids, host: MQ.id });
+    rtcReconcile();
+  }
+
+  function mqttOnCall(msg) {
+    if (!msg || !msg.from) return;
+    if (msg.t === "hello") {
+      if (!ONLINE.host) return;
+      if (!ONLINE.peers[msg.from]) return;
+      RTC.onIds[msg.from] = true;
+      rtcHostRoster();
+      return;
+    }
+    if (msg.t === "bye") {
+      if (ONLINE.host) {
+        delete RTC.onIds[msg.from];
+        rtcHostRoster();
+      }
+      rtcDropPeer(msg.from);
+      return;
+    }
+    if (msg.t === "roster") {
+      if (ONLINE.host) return;
+      if (msg.host && MQ.hostId && msg.host !== MQ.hostId) return;
+      RTC.ids = (msg.ids || []).filter(function (id) { return typeof id === "string" && id; });
+      rtcReconcile();
+    }
+  }
+
+  function rtcUnlockAudio() {
+    try {
+      if (!RTC.unlockEl) {
+        RTC.unlockEl = document.createElement("audio");
+        RTC.unlockEl.setAttribute("playsinline", "");
+        RTC.unlockEl.src = ROOM.silent || (ROOM.silent = roomSilentUrl());
+        document.body.appendChild(RTC.unlockEl);
+      }
+      var p = RTC.unlockEl.play();
+      if (p && p.then) {
+        p.then(function () {
+          try { RTC.unlockEl.pause(); RTC.unlockEl.currentTime = 0; } catch (e) {}
+        }).catch(function () {});
+      }
+    } catch (e) {}
   }
 
   function callOnlineToggle() {
@@ -1159,14 +1225,10 @@
     }
     RTC.on = true;
     RTC.connected = false;
-    RTC.role = ONLINE.host ? "host" : "guest";
-    RTC.tries = 0;
-    RTC.pcs = {};
+    RTC.peers = {};
     RTC.iceQ = {};
-    RTC.guestSrc = {};
-    RTC.mixes = {};
-    RTC.hostId = ONLINE.host ? "" : (MQ.hostId || "");
-    rtcEnsureCtx();
+    RTC.ids = [];
+    rtcUnlockAudio();
     vnStopAudio();
     updateCallBtn();
     callMic().then(function (stream) {
@@ -1175,8 +1237,15 @@
         return;
       }
       RTC.local = stream;
-      RTC.localSrc = rtcEnsureCtx().createMediaStreamSource(stream);
-      if (RTC.role === "guest") rtcGuestConnect();
+      rtcCallPublish({ t: "hello" });
+      if (ONLINE.host) {
+        RTC.onIds[MQ.id] = true;
+        rtcHostRoster();
+      }
+      clearInterval(RTC.helloTimer);
+      RTC.helloTimer = setInterval(function () {
+        if (RTC.on && MQ.connected) rtcCallPublish({ t: "hello" });
+      }, 5000);
       updateCallBtn();
     }).catch(function () {
       rtcStop(true);
@@ -1184,142 +1253,69 @@
     });
   }
 
-  function rtcGuestRetry(note) {
-    if (!RTC.on || RTC.role === "host") return;
-    rtcClosePc(RTC.hostId);
-    RTC.tries += 1;
-    clearTimeout(RTC.retry);
-    RTC.retry = null;
-    if (RTC.tries > 12) {
-      if (note) toast(note);
-      rtcStop(true);
-      return;
-    }
-    if (note && RTC.tries === 1) toast(note + " · đang chờ chủ game");
-    RTC.retry = setTimeout(function () {
-      if (RTC.on) rtcGuestConnect();
-    }, 2500);
-    updateCallBtn();
-  }
-
-  function rtcGuestConnect() {
-    if (!RTC.on || RTC.role === "host" || !RTC.local) return;
-    if (!ONLINE.active || !MQ.hostId || !MQ.hostLive) {
-      rtcGuestRetry("Chủ game chưa bật nói chuyện");
-      return;
-    }
-    RTC.hostId = MQ.hostId;
-    rtcClosePc(RTC.hostId);
-    var pc;
-    try { pc = new RTCPeerConnection(rtcPcConfig()); } catch (e) { rtcGuestRetry("Không gọi được"); return; }
-    RTC.pcs[RTC.hostId] = pc;
-    pc.onicecandidate = function (e) {
-      if (e.candidate && RTC.on) rtcPublish(RTC.hostId, { t: "ice", cand: e.candidate });
-    };
-    pc.ontrack = function (e) {
-      if (!RTC.on) return;
-      clearTimeout(RTC.answerTimer);
-      RTC.answerTimer = null;
-      RTC.connected = true;
-      RTC.tries = 0;
-      var ctx = rtcEnsureCtx();
-      if (RTC.remoteSrc) { try { RTC.remoteSrc.disconnect(); } catch (err) {} }
-      try {
-        RTC.remoteSrc = ctx.createMediaStreamSource(e.streams[0] || new MediaStream([e.track]));
-        RTC.remoteSrc.connect(ctx.destination);
-      } catch (err) {}
-      updateCallBtn();
-      vnRenderRoom();
-    };
-    pc.onconnectionstatechange = function () {
-      if (!RTC.on) return;
-      if (pc.connectionState === "failed" || pc.connectionState === "closed") {
-        rtcGuestRetry(RTC.connected ? "Mất kết nối nói chuyện" : "");
-      }
-    };
-    try {
-      RTC.local.getAudioTracks().forEach(function (t) { pc.addTrack(t, RTC.local); });
-    } catch (e) {}
-    pc.createOffer().then(function (offer) {
-      return pc.setLocalDescription(offer);
-    }).then(function () {
-      rtcPublish(RTC.hostId, { t: "offer", sdp: pc.localDescription });
-      clearTimeout(RTC.answerTimer);
-      RTC.answerTimer = setTimeout(function () {
-        if (RTC.on && !RTC.connected) rtcGuestRetry("Chủ game chưa bật nói chuyện");
-      }, 9000);
-    }).catch(function () {
-      rtcGuestRetry("Không gọi được");
+  function rtcStop(silent) {
+    var was = RTC.on;
+    RTC.on = false;
+    RTC.connected = false;
+    clearInterval(RTC.helloTimer);
+    RTC.helloTimer = null;
+    rtcCallPublish({ t: "bye" });
+    Object.keys(RTC.peers).forEach(function (p) {
+      rtcPublish(p, { t: "m-bye" });
+      rtcDropPeer(p);
     });
+    RTC.peers = {};
+    RTC.iceQ = {};
+    RTC.ids = [];
+    if (ONLINE.host) {
+      delete RTC.onIds[MQ.id];
+      rtcHostRoster();
+    }
+    if (RTC.local) {
+      RTC.local.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
+      RTC.local = null;
+    }
+    if (ROOM.call.fakeOsc) { try { ROOM.call.fakeOsc.stop(); } catch (e) {} ROOM.call.fakeOsc = null; }
+    if (ROOM.call.fakeCtx) { try { ROOM.call.fakeCtx.close(); } catch (e) {} ROOM.call.fakeCtx = null; }
     updateCallBtn();
+    if (was && !silent) toast("Đã tắt nói chuyện");
   }
 
-  function rtcHostOffer(msg) {
-    var gid = msg.from;
-    if (!ONLINE.host || !ONLINE.peers[gid] || !msg.sdp) return;
-    if (!RTC.on || RTC.role !== "host" || !RTC.local) {
-      if (Date.now() - RTC.lastOfferToast > 8000) {
-        RTC.lastOfferToast = Date.now();
-        var gp = playerById(ONLINE.peers[gid]);
-        toast((gp ? gp.name : "Khách") + " muốn nói chuyện — bấm Nói chuyện");
-      }
-      return;
-    }
-    rtcClosePc(gid);
-    var pc;
-    try { pc = new RTCPeerConnection(rtcPcConfig()); } catch (e) { return; }
-    RTC.pcs[gid] = pc;
-    var mix = rtcMix(gid);
-    try {
-      mix.dest.stream.getAudioTracks().forEach(function (t) { pc.addTrack(t, mix.dest.stream); });
-    } catch (e) {}
-    pc.onicecandidate = function (e) {
-      if (e.candidate && RTC.on) rtcPublish(gid, { t: "ice", cand: e.candidate });
-    };
-    pc.ontrack = function (e) {
-      rtcAddGuestSrc(gid, e.streams[0] || new MediaStream([e.track]));
-    };
-    pc.onconnectionstatechange = function () {
-      if (pc.connectionState === "failed" || pc.connectionState === "closed") rtcDropGuest(gid);
-    };
-    pc.setRemoteDescription(msg.sdp).then(function () {
-      rtcFlushIce(gid);
-      return pc.createAnswer();
+  function rtcOnOffer(msg) {
+    if (!RTC.on || !RTC.local || !msg.sdp) return;
+    var known = msg.from === MQ.hostId || (RTC.ids || []).indexOf(msg.from) >= 0;
+    if (!known) return;
+    rtcDropPeer(msg.from);
+    var o = rtcNewPeer(msg.from);
+    if (!o) return;
+    o.pc.setRemoteDescription(msg.sdp).then(function () {
+      rtcFlushIce(msg.from);
+      return o.pc.createAnswer();
     }).then(function (ans) {
-      return pc.setLocalDescription(ans);
+      return o.pc.setLocalDescription(ans);
     }).then(function () {
-      rtcPublish(gid, { t: "answer", sdp: pc.localDescription });
+      rtcPublish(msg.from, { t: "m-answer", sdp: o.pc.localDescription });
     }).catch(function () {
-      rtcDropGuest(gid);
+      rtcDropPeer(msg.from);
+    });
+  }
+
+  function rtcOnAnswer(msg) {
+    var o = RTC.peers[msg.from];
+    if (!o || !msg.sdp) return;
+    o.pc.setRemoteDescription(msg.sdp).then(function () {
+      rtcFlushIce(msg.from);
+    }).catch(function () {
+      rtcDropPeer(msg.from);
     });
   }
 
   function rtcOnMessage(msg) {
     if (!msg || !msg.from) return;
-    if (ONLINE.host) {
-      if (msg.t === "offer") rtcHostOffer(msg);
-      if (!RTC.on || RTC.role !== "host") return;
-      if (msg.t === "ice") rtcApplyIce(msg.from, msg.cand);
-      else if (msg.t === "bye") rtcDropGuest(msg.from);
-      return;
-    }
-    if (!RTC.on || RTC.role !== "guest") return;
-    if (msg.t === "answer") {
-      var pc = RTC.pcs[RTC.hostId];
-      if (!pc) return;
-      clearTimeout(RTC.answerTimer);
-      RTC.answerTimer = null;
-      pc.setRemoteDescription(msg.sdp).then(function () {
-        rtcFlushIce(RTC.hostId);
-      }).catch(function () {
-        rtcGuestRetry("Không kết nối được");
-      });
-    } else if (msg.t === "ice") {
-      rtcApplyIce(msg.from, msg.cand);
-    } else if (msg.t === "bye") {
-      rtcStop(true);
-      toast("Chủ game đã tắt nói chuyện");
-    }
+    if (msg.t === "m-offer") rtcOnOffer(msg);
+    else if (msg.t === "m-answer") rtcOnAnswer(msg);
+    else if (msg.t === "m-ice") rtcApplyIce(msg.from, msg.cand);
+    else if (msg.t === "m-bye") rtcDropPeer(msg.from);
   }
 
   function onlineStateCopy() {
@@ -1423,7 +1419,7 @@
     MQ.connected = true;
     MQ.connecting = false;
     try {
-      MQ.client.subscribe([MQ_TOPICS.host, MQ_TOPICS.state, MQ_TOPICS.join, MQ_TOPICS.act, MQ_TOPICS.will, MQ_VOICE, rtcTopic(MQ.id), mqttTopicTo(MQ.id)]);
+      MQ.client.subscribe([MQ_TOPICS.host, MQ_TOPICS.state, MQ_TOPICS.join, MQ_TOPICS.act, MQ_TOPICS.will, MQ_VOICE, MQ_CALL, rtcTopic(MQ.id), mqttTopicTo(MQ.id)]);
     } catch (e) {}
     if (ONLINE.host) {
       MQ.role = "host";
@@ -1432,6 +1428,9 @@
       MQ.hostAt = Date.now();
       mqttPublishHost();
       mqttStartHeartbeat();
+      clearInterval(RTC.rosterTimer);
+      RTC.rosterTimer = setInterval(function () { if (ONLINE.host) rtcHostRoster(); }, 5000);
+      if (RTC.on) { RTC.onIds[MQ.id] = true; rtcHostRoster(); }
       if (ONLINE.peers && Object.keys(ONLINE.peers).length) save();
     } else if (ONLINE.claiming || MQ.pendingHost) {
       MQ.pendingHost = false;
@@ -1439,6 +1438,7 @@
     } else if (ONLINE.active) {
       MQ.role = "guest";
       mqttGuestRejoin();
+      if (RTC.on) rtcCallPublish({ t: "hello" });
     }
     paintHome();
   }
@@ -1453,6 +1453,7 @@
     else if (topic === MQ_TOPICS.state) mqttOnState(msg);
     else if (topic === MQ_TOPICS.will) mqttOnWill(msg);
     else if (topic === rtcTopic(MQ.id)) rtcOnMessage(msg);
+    else if (topic === MQ_CALL) mqttOnCall(msg);
     else if (topic === MQ_VOICE) mqttOnVoice(msg);
     else if (topic === mqttTopicTo(MQ.id)) mqttOnTo(msg);
   }
@@ -1571,6 +1572,9 @@
     MQ.hostLive = true;
     MQ.hostAt = Date.now();
     mqttStartHeartbeat();
+    clearInterval(RTC.rosterTimer);
+    RTC.rosterTimer = setInterval(function () { if (ONLINE.host) rtcHostRoster(); }, 5000);
+    if (RTC.on) { RTC.onIds[MQ.id] = true; rtcHostRoster(); }
     toast("Đã bật online · máy khác mở game để tham gia");
     updateCallBtn();
     vnRenderRoom();
@@ -1632,6 +1636,9 @@
   function onlineHostStop(reason) {
     if (!ONLINE.host && !ONLINE.game && !ONLINE.claiming) return;
     rtcStop(true);
+    clearInterval(RTC.rosterTimer);
+    RTC.rosterTimer = null;
+    rtcCallPublish({ t: "bye" });
     mqttPublishHostGone();
     clearInterval(MQ.hostTimer);
     MQ.hostTimer = null;
@@ -1895,7 +1902,11 @@
 
   function onlineDropPeer(guestId) {
     if (!guestId) return;
-    if (ONLINE.host) rtcDropGuest(guestId);
+    if (ONLINE.host) {
+      delete RTC.onIds[guestId];
+      rtcDropPeer(guestId);
+      rtcHostRoster();
+    }
     var pid = ONLINE.peers[guestId];
     if (!pid) return;
     var p = playerById(pid);
@@ -3890,10 +3901,11 @@
       callStart: callStart,
       callStop: function () { callStop(false); },
       rtc: function () {
+        var states = {};
+        Object.keys(RTC.peers).forEach(function (id) { states[id] = RTC.peers[id].pc.connectionState; });
         return {
-          on: RTC.on, role: RTC.role, connected: RTC.connected, tries: RTC.tries,
-          local: !!RTC.local, remote: !!RTC.remoteSrc,
-          pcs: Object.keys(RTC.pcs), guestSrc: Object.keys(RTC.guestSrc), mixes: Object.keys(RTC.mixes)
+          on: RTC.on, connected: RTC.connected, local: !!RTC.local,
+          peers: Object.keys(RTC.peers), ids: (RTC.ids || []).slice(), states: states
         };
       },
       online: function () {
@@ -3907,6 +3919,23 @@
       onlineHostStart: onlineHostStart,
       onlineHostStop: function () { onlineHostStop(""); },
       onlineGuestQuit: function () { onlineGuestQuit(""); },
+      rtcStats: async function () {
+              var out = {};
+              var ids = Object.keys(RTC.peers);
+              for (var i = 0; i < ids.length; i++) {
+                var id = ids[i];
+                try {
+                  var s = await RTC.peers[id].pc.getStats();
+                  var o = { state: RTC.peers[id].pc.connectionState, ice: RTC.peers[id].pc.iceConnectionState, inbound: [], outbound: [] };
+                  s.forEach(function (r) {
+                    if (r.type === "inbound-rtp" && r.kind === "audio") o.inbound.push({ level: r.audioLevel, energy: r.totalAudioEnergy, bytes: r.bytesReceived, pkts: r.packetsReceived });
+                    if (r.type === "outbound-rtp" && r.kind === "audio") o.outbound.push({ level: r.audioLevel, energy: r.totalAudioEnergy, bytes: r.bytesSent, pkts: r.packetsSent });
+                  });
+                  out[id] = o;
+                } catch (e) { out[id] = String(e); }
+              }
+              return { connected: RTC.connected, pcs: out };
+            },
       onlineProbe: onlineProbe
     };
   }
